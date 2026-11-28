@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from datetime import timedelta
 import logging
 import inspect
@@ -109,6 +110,55 @@ async def _async_resolve(value: Any) -> Any:
     return value
 
 
+@dataclass(frozen=True)
+class SolarPort:
+    """One aHub solar input. Units as reported: kW and kWh."""
+
+    power: float | None
+    energy_today: float | None
+    # apbox20PvStat. Meaning not documented; 1 on both ports of a working system.
+    status: int | None
+
+
+def _number(values: Any, i: int) -> float | None:
+    if isinstance(values, list) and i < len(values):
+        value = values[i]
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return value
+    return None
+
+
+def parse_apbox_pv(raw: Any) -> dict[int, SolarPort]:
+    """Return per-port solar readings from an apbox20Pv value, keyed by port index.
+
+    An aHub reports one object of parallel lists, one entry per solar input:
+    {"apbox20PvIndex": [102, 103], "apbox20PvPower": [kW, ...],
+     "apbox20PvWh": [kWh today, ...], "apbox20PvStat": [1, ...]}
+    getDeviceCompositeInfo wraps that object in a one-element list. An aGate
+    reports a plain number instead, which carries no per-port data, so it and
+    anything else unrecognized yields no ports. Despite its name, apbox20PvWh is
+    in kWh: it matches the inverters' own daily totals to within 1%.
+    """
+    if isinstance(raw, list) and len(raw) == 1:
+        raw = raw[0]
+    if not isinstance(raw, dict):
+        return {}
+    indexes = raw.get("apbox20PvIndex")
+    if not isinstance(indexes, list):
+        return {}
+    ports: dict[int, SolarPort] = {}
+    for i, index in enumerate(indexes):
+        if not isinstance(index, int) or isinstance(index, bool) or index in ports:
+            continue
+        status = _number(raw.get("apbox20PvStat"), i)
+        ports[index] = SolarPort(
+            power=_number(raw.get("apbox20PvPower"), i),
+            energy_today=_number(raw.get("apbox20PvWh"), i),
+            status=int(status) if status is not None else None,
+        )
+    return ports
+
+
 class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
     """Class to manage fetching FranklinWH data."""
 
@@ -139,6 +189,9 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
         # Name the gateway gives the active profile, e.g. "EV2A" or "Self-Consumption".
         self.current_mode_name: str | None = None
         self.ambient_temp: float | None = None
+        # Per-port solar readings from an aHub, keyed by the gateway's port index.
+        # Empty on gateways that don't report them; see parse_apbox_pv().
+        self.solar_ports: dict[int, SolarPort] = {}
         self.charging_power_limited: bool | None = None
         # kWh. Replaced with the gateway's reported total on the first update; see
         # _fetch_battery_capacity(). The default covers a single aPower so that
@@ -214,8 +267,8 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
                 # Fetch charging power limited status
                 await self._fetch_charging_limited()
 
-                # Fetch ambient temperature from _status endpoint
-                await self._fetch_ambient_temp()
+                # Fetch ambient temperature and per-port solar from _status
+                await self._fetch_status()
 
                 # Fetch battery capacity (no-op after the first success)
                 await self._fetch_battery_capacity()
@@ -533,14 +586,14 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
             # is retried next cycle.
             _LOGGER.debug("Could not fetch battery capacity: %s", err)
 
-    async def _fetch_ambient_temp(self) -> None:
-        """Fetch ambient temperature from _status endpoint."""
+    async def _fetch_status(self) -> None:
+        """Fetch ambient temperature and per-port solar from the _status endpoint."""
         try:
             if self._client is None:
                 self.ambient_temp = None
+                self.solar_ports = {}
                 return
 
-            # Call _status() to get raw status data including t_amb
             async with self._client_lock:
                 status = await _async_resolve(self._client._status())
 
@@ -551,9 +604,12 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
                 self.ambient_temp = None
                 _LOGGER.debug("No ambient temperature in _status response")
 
+            self.solar_ports = parse_apbox_pv(status.get("apbox20Pv") if status else None)
+
         except Exception as err:
-            _LOGGER.debug("Failed to fetch ambient temperature: %s", err)
+            _LOGGER.debug("Failed to fetch _status: %s", _describe(err))
             self.ambient_temp = None
+            self.solar_ports = {}
 
     async def _fetch_charging_limited(self) -> None:
         """Fetch charging power limited status from entrance info."""
