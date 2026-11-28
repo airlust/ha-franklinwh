@@ -164,6 +164,7 @@
   <text class="body-text" x="140" y="583" text-anchor="start">• ambient_temp: float | None</text>
   <text class="body-text" x="140" y="601" text-anchor="start">• charging_power_limited: bool | None</text>
   <text class="body-text" x="140" y="619" text-anchor="start">• battery_capacity: float (from gateway)</text>
+  <text class="body-text" x="140" y="637" text-anchor="start">• solar_ports: dict[int, SolarPort] (aHub)</text>
 
   <text class="subtitle-text" x="700" y="545" text-anchor="start">Properties:</text>
   <text class="body-text" x="720" y="565" text-anchor="start">• current_charge_rate - From battery_use</text>
@@ -196,14 +197,14 @@
   <rect class="component-box" x="120" y="760" width="280" height="360"/>
   <text class="subtitle-text" x="260" y="785" text-anchor="middle">sensor.py</text>
   <text class="body-text" x="135" y="810" text-anchor="start">Power Sensors (kW):</text>
-  <text class="small-text" x="145" y="828" text-anchor="start">• Solar Power</text>
+  <text class="small-text" x="145" y="828" text-anchor="start">• Solar Power (+ per aHub port)</text>
   <text class="small-text" x="145" y="843" text-anchor="start">• Battery Power</text>
   <text class="small-text" x="145" y="858" text-anchor="start">• Grid Power</text>
   <text class="small-text" x="145" y="873" text-anchor="start">• Load Power</text>
   <text class="small-text" x="145" y="888" text-anchor="start">• Generator Power*</text>
 
   <text class="body-text" x="135" y="915" text-anchor="start">Energy Sensors (kWh):</text>
-  <text class="small-text" x="145" y="933" text-anchor="start">• Solar Energy Today</text>
+  <text class="small-text" x="145" y="933" text-anchor="start">• Solar Energy Today (+ per aHub port)</text>
   <text class="small-text" x="145" y="948" text-anchor="start">• Battery Charge Today</text>
   <text class="small-text" x="145" y="963" text-anchor="start">• Battery Discharge Today</text>
   <text class="small-text" x="145" y="978" text-anchor="start">• Grid Import Today</text>
