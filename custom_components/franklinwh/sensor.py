@@ -20,7 +20,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfTemperature,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -37,6 +37,174 @@ class FranklinWHSensorEntityDescription(SensorEntityDescription):
 
     value_fn: Callable[[Stats], StateType] | None = None
     exists_fn: Callable[[Stats], bool] | None = None
+
+
+@dataclass(frozen=True)
+class FranklinWHSmartCircuitSensorEntityDescription(FranklinWHSensorEntityDescription):
+    """Describes a Smart Circuits sensor.
+
+    circuit names the circuit the reading belongs to, so the entity can take its
+    name from the FranklinWH app; None for V2L. merged says which wiring the
+    sensor is for: True only when circuits 1 and 2 are merged, False only when
+    they aren't, None for both.
+    """
+
+    circuit: int | None = None
+    merged: bool | None = None
+    # Name suffix after the circuit's name, e.g. "Power" -> "Water Heater Power".
+    suffix: str = ""
+
+
+def _sum_or_none(*values: float | None) -> float | None:
+    """Add readings, or None if any is missing (a partial sum would mislead)."""
+    if any(value is None for value in values):
+        return None
+    return sum(values)
+
+
+# Smart Circuits readings. Unlike the runtime sensors above, the gateway reports
+# these in W and Wh, and the energy values are lifetime counters.
+#
+# When circuits 1 and 2 are merged into one 240 V circuit, each reports one leg,
+# i.e. roughly half the load; the combined sensors add them back up. Circuit 3
+# is reported as the car/V2L switch, so it appears as the V2L sensors.
+_SC_POWER = {
+    "device_class": SensorDeviceClass.POWER,
+    "native_unit_of_measurement": UnitOfPower.WATT,
+    "state_class": SensorStateClass.MEASUREMENT,
+    "suggested_display_precision": 0,
+}
+_SC_ENERGY = {
+    "device_class": SensorDeviceClass.ENERGY,
+    "native_unit_of_measurement": UnitOfEnergy.WATT_HOUR,
+    "suggested_unit_of_measurement": UnitOfEnergy.KILO_WATT_HOUR,
+    "state_class": SensorStateClass.TOTAL_INCREASING,
+    "suggested_display_precision": 2,
+}
+
+SMART_CIRCUIT_SENSORS: tuple[FranklinWHSmartCircuitSensorEntityDescription, ...] = (
+    # Circuits 1 and 2, separately wired
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="switch_1_power",
+        name="Circuit 1 Power",
+        circuit=1,
+        merged=False,
+        suffix="Power",
+        value_fn=lambda stats: stats.current.switch_1_load if stats.current else None,
+        **_SC_POWER,
+    ),
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="switch_1_energy",
+        name="Circuit 1 Energy",
+        circuit=1,
+        merged=False,
+        suffix="Energy",
+        value_fn=lambda stats: stats.totals.switch_1_use if stats.totals else None,
+        **_SC_ENERGY,
+    ),
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="switch_2_power",
+        name="Circuit 2 Power",
+        circuit=2,
+        merged=False,
+        suffix="Power",
+        value_fn=lambda stats: stats.current.switch_2_load if stats.current else None,
+        **_SC_POWER,
+    ),
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="switch_2_energy",
+        name="Circuit 2 Energy",
+        circuit=2,
+        merged=False,
+        suffix="Energy",
+        value_fn=lambda stats: stats.totals.switch_2_use if stats.totals else None,
+        **_SC_ENERGY,
+    ),
+    # Circuits 1 and 2, merged: the combined load, plus each leg (disabled by
+    # default). The legs keep the unmerged sensors' unique ids, as they are the
+    # same readings.
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="switch_1_2_power",
+        name="Circuit 1+2 Power",
+        circuit=1,
+        merged=True,
+        suffix="Power",
+        value_fn=lambda stats: _sum_or_none(stats.current.switch_1_load, stats.current.switch_2_load)
+        if stats.current
+        else None,
+        **_SC_POWER,
+    ),
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="switch_1_2_energy",
+        name="Circuit 1+2 Energy",
+        circuit=1,
+        merged=True,
+        suffix="Energy",
+        value_fn=lambda stats: _sum_or_none(stats.totals.switch_1_use, stats.totals.switch_2_use)
+        if stats.totals
+        else None,
+        **_SC_ENERGY,
+    ),
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="switch_1_power",
+        name="Circuit 1+2 L1 Power",
+        circuit=1,
+        merged=True,
+        suffix="L1 Power",
+        entity_registry_enabled_default=False,
+        value_fn=lambda stats: stats.current.switch_1_load if stats.current else None,
+        **_SC_POWER,
+    ),
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="switch_1_energy",
+        name="Circuit 1+2 L1 Energy",
+        circuit=1,
+        merged=True,
+        suffix="L1 Energy",
+        entity_registry_enabled_default=False,
+        value_fn=lambda stats: stats.totals.switch_1_use if stats.totals else None,
+        **_SC_ENERGY,
+    ),
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="switch_2_power",
+        name="Circuit 1+2 L2 Power",
+        circuit=1,
+        merged=True,
+        suffix="L2 Power",
+        entity_registry_enabled_default=False,
+        value_fn=lambda stats: stats.current.switch_2_load if stats.current else None,
+        **_SC_POWER,
+    ),
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="switch_2_energy",
+        name="Circuit 1+2 L2 Energy",
+        circuit=1,
+        merged=True,
+        suffix="L2 Energy",
+        entity_registry_enabled_default=False,
+        value_fn=lambda stats: stats.totals.switch_2_use if stats.totals else None,
+        **_SC_ENERGY,
+    ),
+    # Circuit 3 / V2L (the CarSW* fields)
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="v2l_power",
+        name="V2L Power",
+        value_fn=lambda stats: stats.current.v2l_use if stats.current else None,
+        **_SC_POWER,
+    ),
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="v2l_export_energy",
+        name="V2L Export Energy",
+        value_fn=lambda stats: stats.totals.v2l_export if stats.totals else None,
+        **_SC_ENERGY,
+    ),
+    FranklinWHSmartCircuitSensorEntityDescription(
+        key="v2l_import_energy",
+        name="V2L Import Energy",
+        value_fn=lambda stats: stats.totals.v2l_import if stats.totals else None,
+        **_SC_ENERGY,
+    ),
+)
 
 
 SENSORS: tuple[FranklinWHSensorEntityDescription, ...] = (
@@ -302,6 +470,34 @@ async def async_setup_entry(
 
     async_add_entities(entities)
 
+    # Smart Circuits sensors are added once the coordinator knows a module is
+    # installed and how it is wired. That is usually after the first refresh,
+    # but detection is retried on later cycles if it couldn't finish then.
+    added = False
+
+    @callback
+    def _add_smart_circuit_sensors() -> None:
+        nonlocal added
+        if (
+            added
+            or coordinator.smart_circuits_installed is not True
+            or coordinator.smart_circuit_config is None
+        ):
+            return
+        added = True
+        merged = coordinator.smart_circuits_merged
+        async_add_entities(
+            [
+                FranklinWHSmartCircuitSensor(coordinator, description, entry)
+                for description in SMART_CIRCUIT_SENSORS
+                if description.merged is None or description.merged == merged
+            ]
+        )
+
+    _add_smart_circuit_sensors()
+    if not added:
+        entry.async_on_unload(coordinator.async_add_listener(_add_smart_circuit_sensors))
+
 
 class FranklinWHSensor(CoordinatorEntity[FranklinWHCoordinator], SensorEntity):
     """Representation of a FranklinWH sensor."""
@@ -332,6 +528,22 @@ class FranklinWHSensor(CoordinatorEntity[FranklinWHCoordinator], SensorEntity):
         if self.coordinator.data and self.entity_description.value_fn:
             return self.entity_description.value_fn(self.coordinator.data)
         return None
+
+
+class FranklinWHSmartCircuitSensor(FranklinWHSensor):
+    """A Smart Circuits reading, named after its circuit in the FranklinWH app."""
+
+    entity_description: FranklinWHSmartCircuitSensorEntityDescription
+
+    @property
+    def name(self) -> str | None:
+        """Use the circuit's app name, e.g. "Water Heater Power", when it has one."""
+        description = self.entity_description
+        if description.circuit is not None:
+            circuit_name = self.coordinator.smart_circuit_name(description.circuit)
+            if circuit_name:
+                return f"{circuit_name} {description.suffix}"
+        return description.name
 
 
 class FranklinWHAmbientTempSensor(FranklinWHSensor):

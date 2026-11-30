@@ -174,6 +174,9 @@ def quiet_coordinator():
     """Skip everything in the update cycle except get_stats, and the platforms."""
     with (
         patch.object(FranklinWHCoordinator, "_fetch_current_mode", AsyncMock()),
+        patch.object(
+            FranklinWHCoordinator, "_fetch_smart_circuits_installed", AsyncMock()
+        ),
         patch.object(FranklinWHCoordinator, "_fetch_charging_limited", AsyncMock()),
         patch.object(FranklinWHCoordinator, "_fetch_status", AsyncMock()),
         patch.object(FranklinWHCoordinator, "_fetch_battery_capacity", AsyncMock()),

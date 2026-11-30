@@ -149,7 +149,7 @@
   <!-- Coordinator details -->
   <text class="subtitle-text" x="120" y="440" text-anchor="start">Core Responsibilities:</text>
   <text class="body-text" x="140" y="460" text-anchor="start">• Updates every 60 seconds (UPDATE_INTERVAL)</text>
-  <text class="body-text" x="140" y="478" text-anchor="start">• Manages franklinwh.Client instance</text>
+  <text class="body-text" x="140" y="478" text-anchor="start">• Manages FranklinWHClient (franklinwh.Client)</text>
   <text class="body-text" x="140" y="496" text-anchor="start">• Implements retry logic (3 attempts, 3s delay)</text>
   <text class="body-text" x="140" y="514" text-anchor="start">• Exposes data via coordinator.data (Stats object)</text>
 
@@ -238,12 +238,27 @@
   <text class="small-text" x="715" y="898" text-anchor="start">• Energy Optimizer</text>
 
   <!-- Switch Platform -->
-  <rect class="component-box" x="940" y="760" width="240" height="140"/>
+  <rect class="component-box" x="940" y="760" width="240" height="370"/>
   <text class="subtitle-text" x="1060" y="785" text-anchor="middle">switch.py</text>
-  <text class="body-text" x="955" y="820" text-anchor="start">Smart Switch Control</text>
-  <text class="small-text" x="965" y="840" text-anchor="start">Dynamically created</text>
-  <text class="small-text" x="965" y="858" text-anchor="start">based on gateway</text>
-  <text class="small-text" x="965" y="876" text-anchor="start">configuration</text>
+  <text class="body-text" x="955" y="815" text-anchor="start">Smart Circuit Switches</text>
+  <text class="small-text" x="965" y="833" text-anchor="start">• One per circuit, named</text>
+  <text class="small-text" x="965" y="848" text-anchor="start">  from the FranklinWH app</text>
+  <text class="small-text" x="965" y="863" text-anchor="start">• Merged 1+2 → one switch</text>
+  <text class="small-text" x="965" y="878" text-anchor="start">• State: 311 SwNMode</text>
+
+  <text class="body-text" x="955" y="910" text-anchor="start">Smart Circuit Sensors</text>
+  <text class="small-text" x="965" y="925" text-anchor="start">(sensor.py, W / Wh)</text>
+  <text class="small-text" x="965" y="943" text-anchor="start">• Circuit 1, 2 Power</text>
+  <text class="small-text" x="965" y="958" text-anchor="start">• Circuit 1, 2 Energy</text>
+  <text class="small-text" x="965" y="973" text-anchor="start">• Merged: 1+2 combined,</text>
+  <text class="small-text" x="965" y="988" text-anchor="start">  per-leg L1/L2*</text>
+  <text class="small-text" x="965" y="1003" text-anchor="start">• V2L Power (circuit 3)</text>
+  <text class="small-text" x="965" y="1018" text-anchor="start">• V2L Export / Import Energy</text>
+  <text class="small-text" x="955" y="1048" text-anchor="start">Created only when a Smart</text>
+  <text class="small-text" x="955" y="1063" text-anchor="start">Circuits module is detected</text>
+  <text class="small-text" x="955" y="1078" text-anchor="start">(getAccessoryList / 311).</text>
+  <text class="small-text" x="955" y="1096" text-anchor="start">353 query: code 181 → no</text>
+  <text class="small-text" x="955" y="1111" text-anchor="start">readings; 65534 → None</text>
 
   <!-- Data Flow Diagram -->
   <rect class="component-box" x="420" y="920" width="500" height="210"/>
@@ -267,7 +282,7 @@
 
   <!-- franklinwh Library -->
   <rect class="library-box" x="100" y="1190" width="1200" height="280"/>
-  <text class="title-text" x="700" y="1220" text-anchor="middle">franklinwh Library (v0.4.1+)</text>
+  <text class="title-text" x="700" y="1220" text-anchor="middle">franklinwh Library (v2026.2.0+)</text>
 
   <text class="subtitle-text" x="120" y="1255" text-anchor="start">Client (Async Methods):</text>
   <text class="code-text" x="140" y="1280" text-anchor="start">async def get_stats(self) -> Stats</text>
@@ -279,12 +294,12 @@
   <text class="code-text" x="140" y="1370" text-anchor="start">async def _mqtt_send(self, payload) -> dict</text>
   <text class="small-text" x="160" y="1388" text-anchor="start">Low-level MQTT communication</text>
 
-  <text class="subtitle-text" x="700" y="1255" text-anchor="start">Client (Sync Methods):</text>
-  <text class="code-text" x="720" y="1280" text-anchor="start">def set_mode(self, mode: Mode) -> None</text>
-  <text class="small-text" x="740" y="1298" text-anchor="start">Called via async_add_executor_job</text>
+  <text class="subtitle-text" x="700" y="1255" text-anchor="start">Client (Control Methods, async):</text>
+  <text class="code-text" x="720" y="1280" text-anchor="start">async def set_mode(self, mode: Mode) -> None</text>
+  <text class="small-text" x="740" y="1298" text-anchor="start">Awaited directly</text>
 
-  <text class="code-text" x="720" y="1325" text-anchor="start">def set_smart_switch_state(...) -> None</text>
-  <text class="small-text" x="740" y="1343" text-anchor="start">Called via async_add_executor_job</text>
+  <text class="code-text" x="720" y="1325" text-anchor="start">async def set_smart_switch_state(state: SwitchState)</text>
+  <text class="small-text" x="740" y="1343" text-anchor="start">True / False per circuit, None = unchanged</text>
 
   <text class="subtitle-text" x="120" y="1425" text-anchor="start">TokenFetcher:</text>
   <text class="small-text" x="140" y="1445" text-anchor="start">• Manages authentication tokens</text>
@@ -394,7 +409,7 @@
   <text class="subtitle-text" x="700" y="2415" text-anchor="start">4. Pure Async Pattern</text>
   <text class="body-text" x="720" y="2435" text-anchor="start">• Library async methods awaited directly (not via executor)</text>
   <text class="body-text" x="720" y="2453" text-anchor="start">• Faster, more efficient, no coroutine object errors</text>
-  <text class="body-text" x="720" y="2471" text-anchor="start">• Only sync methods (set_mode) use executor</text>
+  <text class="body-text" x="720" y="2471" text-anchor="start">• No executor jobs: every library call is awaited</text>
 
   <text class="subtitle-text" x="700" y="2500" text-anchor="start">5. Calculated Sensors</text>
   <text class="body-text" x="720" y="2520" text-anchor="start">• Charge rate: abs(battery_use) when battery_use &lt; 0</text>
