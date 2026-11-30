@@ -1,2 +1,2 @@
 pytest-homeassistant-custom-component
-franklinwh>=0.4.1
+franklinwh>=2026.2.0

@@ -77,7 +77,7 @@ python -m venv venv && venv/bin/pip install -r requirements_test.txt
 venv/bin/python -m pytest
 ```
 
-`tests/conftest.py` routes the franklinwh library's HTTP clients to a scripted fake login server (`login_server`), so login behavior is tested end to end without the network, and zeroes the retry delays.
+`tests/conftest.py` routes the franklinwh library's HTTP clients to a scripted fake login server (`login_server`), so login behavior is tested end to end without the network, and zeroes the retry delays. The Smart Circuits tests (`tests/test_smart_circuits.py`) stub franklinwh's API replies and use the `client`, `coordinator` and `entry` fixtures defined there.
 
 Testing against a real system is done by:
 
