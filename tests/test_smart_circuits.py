@@ -87,6 +87,13 @@ async def test_switch_usage_skipped_without_module(client, monkeypatch):
     assert all(value is None for value in data.values())
 
 
+async def test_composite_info_runtime_data_is_kept(client, monkeypatch):
+    monkeypatch.setattr(Client, "get_composite_info", AsyncMock(return_value=COMPOSITE_INFO))
+    _patch_switch_usage(monkeypatch, result=dict(SWITCH_USAGE))
+    await client.get_stats()
+    assert client.last_runtime_data is COMPOSITE_INFO["runtimeData"]
+
+
 async def test_get_stats_survives_code_181(client, monkeypatch):
     _patch_switch_usage(monkeypatch, error=AssertionError("181: Operation without permission"))
     client.get_composite_info = AsyncMock(return_value=COMPOSITE_INFO)
@@ -179,9 +186,12 @@ async def test_update_cycle_detects_module_on_first_refresh(coordinator, client,
     coordinator._client.get_accessories = AsyncMock(return_value=[])
     _stub_other_fetches(coordinator)
 
+    coordinator._client.last_runtime_data = {"pro_load": [1, 1, 1]}
+
     assert await coordinator._async_update_data() is stats
     assert coordinator.smart_circuits_installed is True
     assert coordinator.smart_circuit_name(1) == "Water Heater"
+    assert coordinator.smart_circuit_relays == [1, 1, 1]
 
 
 async def test_update_cycle_without_module_stops_querying_353(monkeypatch):
@@ -189,7 +199,7 @@ async def test_update_cycle_without_module_stops_querying_353(monkeypatch):
     await coordinator._ensure_client()
     client = coordinator._client
     usage = _patch_switch_usage(monkeypatch, error=AssertionError("181: Operation without permission"))
-    client.get_composite_info = AsyncMock(return_value=COMPOSITE_INFO)
+    monkeypatch.setattr(Client, "get_composite_info", AsyncMock(return_value=COMPOSITE_INFO))
     client._switch_status = AsyncMock(return_value={"runingMode": 9322, "Sw1Name": ""})
     client.get_accessories = AsyncMock(return_value=[])
     _stub_other_fetches(coordinator)
@@ -207,13 +217,26 @@ def test_circuit_properties(coordinator):
     assert coordinator.smart_circuit_name(1) is None
     assert coordinator.smart_circuit_is_on(1) is None
 
-    coordinator.smart_circuit_config = switch_config(merged=True, Sw3Name="  ", Sw3Mode=2)
+    coordinator.smart_circuit_config = switch_config(merged=True, Sw3Name="  ")
     assert coordinator.smart_circuits_merged is True
     assert coordinator.smart_circuit_name(1) == "Water Heater"
     assert coordinator.smart_circuit_name(2) is None
     assert coordinator.smart_circuit_name(3) is None
-    assert coordinator.smart_circuit_is_on(1) is True
-    # Anything other than 0/1 (e.g. schedule) is not claimed as on or off.
+
+
+def test_circuit_state_comes_from_pro_load_not_swmode(coordinator):
+    # Real gateway, every circuit on: 311 said Sw1Mode 0 / Sw2Mode 1 / Sw3Mode 0,
+    # runtimeData.pro_load said [1, 1, 1].
+    coordinator.smart_circuit_config = switch_config(merged=True)
+    coordinator.smart_circuit_relays = [1, 1, 1]
+    assert [coordinator.smart_circuit_is_on(n) for n in (1, 2, 3)] == [True, True, True]
+
+    coordinator.smart_circuit_relays = [0, 1, None]
+    assert coordinator.smart_circuit_is_on(1) is False
+    assert coordinator.smart_circuit_is_on(2) is True
+    assert coordinator.smart_circuit_is_on(3) is None
+
+    coordinator.smart_circuit_relays = [1]
     assert coordinator.smart_circuit_is_on(3) is None
 
 
@@ -221,7 +244,8 @@ def test_circuit_properties(coordinator):
 
 
 async def test_set_merged_circuits_together(coordinator):
-    coordinator.smart_circuit_config = switch_config(merged=True, Sw1Mode=0, Sw2Mode=0)
+    coordinator.smart_circuit_config = switch_config(merged=True)
+    coordinator.smart_circuit_relays = [0, 0, 1]
     coordinator._client.set_smart_switch_state = AsyncMock()
     coordinator.async_request_refresh = AsyncMock()
     coordinator.async_update_listeners = MagicMock()
@@ -231,8 +255,7 @@ async def test_set_merged_circuits_together(coordinator):
     coordinator._client.set_smart_switch_state.assert_awaited_once_with(
         SwitchState([True, True, None])
     )
-    assert coordinator.smart_circuit_is_on(1) is True
-    assert coordinator.smart_circuit_is_on(2) is True
+    assert coordinator.smart_circuit_relays == [1, 1, 1]
     coordinator.async_update_listeners.assert_called_once()
     coordinator.async_request_refresh.assert_awaited_once()
 
@@ -399,6 +422,7 @@ async def _setup_switches(coordinator, entry) -> tuple[list[FranklinWHSmartCircu
 async def test_unmerged_switches(coordinator, entry):
     coordinator.smart_circuits_installed = True
     coordinator.smart_circuit_config = switch_config()
+    coordinator.smart_circuit_relays = [1, 0, 0]
     switches, _ = await _setup_switches(coordinator, entry)
 
     assert [switch.name for switch in switches] == ["Water Heater", "Dryer", "EV Charger"]
@@ -413,14 +437,17 @@ async def test_unmerged_switches(coordinator, entry):
 async def test_merged_circuits_are_one_switch(coordinator, entry):
     coordinator.smart_circuits_installed = True
     coordinator.smart_circuit_config = switch_config(merged=True)
+    coordinator.smart_circuit_relays = [1, 1, 1]
     switches, _ = await _setup_switches(coordinator, entry)
 
     assert [switch.name for switch in switches] == ["Water Heater", "EV Charger"]
     assert switches[0].unique_id == f"{GATEWAY_ID}_circuit_1_2"
+    # On, despite the 311 reply's disagreeing Sw1Mode / Sw2Mode.
     assert switches[0].is_on is True
+    assert switches[1].is_on is True
 
-    # Halves that disagree are reported as unknown, not guessed.
-    coordinator.smart_circuit_config["Sw2Mode"] = 0
+    # Relays that disagree are reported as unknown, not guessed.
+    coordinator.smart_circuit_relays = [1, 0, 1]
     assert switches[0].is_on is None
 
 

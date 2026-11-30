@@ -155,8 +155,10 @@ def switch_config(merged: bool = False, **overrides) -> dict:
         "Sw1Name": "Water Heater",
         "Sw2Name": "Dryer" if not merged else "",
         "Sw3Name": "EV Charger",
-        "Sw1Mode": 1,
-        "Sw2Mode": 1 if merged else 0,
+        # SwNMode is not the live state (see coordinator.smart_circuit_relays).
+        # These are the values a real gateway reported with every circuit on.
+        "Sw1Mode": 0,
+        "Sw2Mode": 1,
         "Sw3Mode": 0,
     }
     config.update(overrides)
