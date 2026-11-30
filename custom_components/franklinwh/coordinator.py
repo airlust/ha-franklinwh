@@ -145,10 +145,22 @@ class FranklinWHClient(Client):
 
     Transient errors (timeouts, gateway offline) still propagate, so they get
     the update cycle's normal retry and stale-data handling.
+
+    It also keeps the runtime data get_stats() fetched, which Stats doesn't
+    expose but which carries the live smart-circuit relay state (pro_load).
     """
 
     # Set by the coordinator once accessory detection says there is no module.
     skip_switch_usage: bool = False
+    # runtimeData from the most recent getDeviceCompositeInfo reply.
+    last_runtime_data: dict | None = None
+
+    async def get_composite_info(self):
+        info = await _async_resolve(super().get_composite_info())
+        runtime = info.get("runtimeData") if isinstance(info, dict) else None
+        if isinstance(runtime, dict):
+            self.last_runtime_data = runtime
+        return info
 
     async def _switch_usage(self) -> dict:
         if self.skip_switch_usage:
@@ -339,10 +351,13 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
         # Smart Circuits. None until accessory detection succeeds; see
         # _fetch_smart_circuits_installed().
         self.smart_circuits_installed: bool | None = None
-        # Latest cmdType 311 reply: circuit names (SwNName), on/off state
-        # (SwNMode) and whether circuits 1 and 2 are merged (SwMerge). Fetched
-        # every cycle anyway for the operating mode.
+        # Latest cmdType 311 reply: circuit names (SwNName) and whether circuits
+        # 1 and 2 are merged (SwMerge). Fetched every cycle anyway for the
+        # operating mode. Its SwNMode fields are NOT the live state: a gateway
+        # with every circuit on has been seen reporting Sw1Mode 0, Sw2Mode 1.
         self.smart_circuit_config: dict | None = None
+        # Live relay state per circuit, from runtimeData.pro_load (1 = on).
+        self.smart_circuit_relays: list | None = None
         self._last_tou_fetch: float = 0  # Timestamp of last TOU fetch
 
         # Adaptive polling/backoff state
@@ -403,6 +418,11 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
                 # Fetch stats - library method is async, await it directly
                 async with self._client_lock:
                     stats = await _async_resolve(self._client.get_stats())
+
+                # Smart circuit relay state rides along in the same runtime data.
+                relays = (self._client.last_runtime_data or {}).get("pro_load")
+                if isinstance(relays, list):
+                    self.smart_circuit_relays = list(relays)
 
                 # Fetch current mode. Shares this loop's retry/backoff/stale-data
                 # handling rather than having its own.
@@ -746,13 +766,14 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
         return name.strip() or None
 
     def smart_circuit_is_on(self, circuit: int) -> bool | None:
-        """On/off state of a circuit (1-3) from SwNMode, or None if unknown."""
-        if not self.smart_circuit_config:
+        """Live on/off state of a circuit (1-3) from pro_load, or None if unknown."""
+        relays = self.smart_circuit_relays
+        if not relays or len(relays) < circuit:
             return None
-        mode = self.smart_circuit_config.get(f"Sw{circuit}Mode")
-        if mode == 1:
+        relay = relays[circuit - 1]
+        if relay == 1:
             return True
-        if mode == 0:
+        if relay == 0:
             return False
         return None
 
@@ -1254,9 +1275,10 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
 
                 # Reflect the new state right away; the gateway's own report
                 # follows on the refresh.
-                if self.smart_circuit_config is not None:
+                if self.smart_circuit_relays is not None:
                     for circuit in circuits:
-                        self.smart_circuit_config[f"Sw{circuit}Mode"] = int(state)
+                        if circuit <= len(self.smart_circuit_relays):
+                            self.smart_circuit_relays[circuit - 1] = int(state)
                     self.async_update_listeners()
 
                 # Success! Request immediate refresh

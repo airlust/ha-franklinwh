@@ -32,7 +32,7 @@ The integration uses the `franklinwh-python` library (https://github.com/richo/f
 5. **Ambient Temperature and Solar Ports**: `_fetch_status()` calls `await client._status()` once for both. `t_amb` → `coordinator.ambient_temp`. An aHub's `apbox20Pv` (parallel lists of port index, kW, kWh today, and status) → `coordinator.solar_ports` via `parse_apbox_pv()`, keyed by port index. An aGate reports `apbox20Pv` as a plain number, which yields no ports.
 6. **TOU Schedule**: Coordinator calls `await client._mqtt_send()` with endpoint 227 to fetch TOU rate schedule → Stored as `coordinator.tou_schedule`
 7. **Battery Capacity**: Coordinator calls `obtainApowersInfo` once and sums each unit's `ratedCapacity` → Stored as `coordinator.battery_capacity`
-8. **Smart Circuits**: `get_stats()` already includes the cmdType 353 usage reply (per-circuit power and energy); `_switch_status()` (311), fetched for the mode, carries circuit names, on/off state and the merge flag → Stored as `coordinator.smart_circuit_config`. `getAccessoryList` is checked once → `coordinator.smart_circuits_installed`
+8. **Smart Circuits**: `get_stats()` already includes the cmdType 353 usage reply (per-circuit power and energy); `_switch_status()` (311), fetched for the mode, carries circuit names and the merge flag → Stored as `coordinator.smart_circuit_config`. Live on/off state is `runtimeData.pro_load` from the composite info `get_stats()` already fetches → Stored as `coordinator.smart_circuit_relays`. `getAccessoryList` is checked once → `coordinator.smart_circuits_installed`
 9. **Entity Updates**: Platform entities extend `CoordinatorEntity` and access data via `self.coordinator.data` or coordinator properties
 
 ### Important Data Structures
@@ -103,7 +103,7 @@ Testing against a real system is done by:
    - **No circuit 3 field.** The 353 reply has `SW1*`, `SW2*` and `CarSW*`; circuit 3 *is* the car/V2L switch, exposed as the V2L sensors.
    - **Merged circuits** (`SwMerge == 1`): circuits 1 and 2 each report one leg, about half the load. The combined sensors sum them. Switch them together: the library refuses differing values for a merged pair.
    - **Failures must not spread.** `get_stats()` gathers the 353 query with the runtime data. `FranklinWHClient._switch_usage()` (a `Client` subclass in `coordinator.py`) turns code 181 into empty readings, maps placeholder values (`65534`) to None, and skips the query when no module is installed. Keep this in the subclass rather than reimplementing `get_stats()`.
-   - **State** comes from `SwNMode` in the 311 reply (1 = on, 0 = off). `set_smart_switch_state()` takes a single `SwitchState` 3-tuple, where None leaves a circuit unchanged.
+   - **State** comes from `runtimeData.pro_load` (1 = on, 0 = off), kept by `FranklinWHClient.get_composite_info()`. **Not** from `SwNMode` in the 311 reply: a gateway with every circuit on reported `Sw1Mode` 0, `Sw2Mode` 1, `Sw3Mode` 0. `set_smart_switch_state()` takes a single `SwitchState` 3-tuple, where None leaves a circuit unchanged.
    - Entities are added once `smart_circuits_installed` is True, via a coordinator listener if detection finishes after platform setup.
 
 5. **Generator Sensor**: Only created if `generator_production` exists and is greater than 0 (uses `exists_fn` in sensor description).

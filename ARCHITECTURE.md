@@ -53,7 +53,7 @@
 │  │  • tou_current_rate - Current electricity rate                    │  │
 │  │  • tou_next_period_start - Next period start time                 │  │
 │  │  • smart_circuits_merged - Circuits 1+2 wired as one (SwMerge)    │  │
-│  │  • smart_circuit_name(n) / smart_circuit_is_on(n) - From 311      │  │
+│  │  • smart_circuit_name(n) (311) / smart_circuit_is_on(n) (pro_load)│  │
 │  └──────────────────┬──────────────────────────────────────────────────┘  │
 │                     │                                                     │
 │                     │ Data Distribution                                  │
@@ -354,7 +354,8 @@ off. None of this needs extra API calls per poll:
 | Data | Source | Already fetched for |
 |---|---|---|
 | Power and lifetime energy per circuit | cmdType 353, inside `get_stats()` | stats |
-| Names (`SwNName`), on/off (`SwNMode`), merge flag (`SwMerge`) | cmdType 311, `_switch_status()` | operating mode |
+| Live on/off state (`runtimeData.pro_load`, 1 = on) | `getDeviceCompositeInfo`, inside `get_stats()` | stats |
+| Names (`SwNName`), merge flag (`SwMerge`) | cmdType 311, `_switch_status()` | operating mode |
 | Whether a module is installed | `getAccessoryList` | — (once, at startup) |
 
 ```
@@ -394,6 +395,11 @@ off. None of this needs extra API calls per poll:
   Detection is retried each cycle until it succeeds. The sensor and switch
   platforms add their entities as soon as it does, which is normally during the
   first refresh.
+- **On/off state comes from `pro_load`, not the 311 reply.** The 311 reply also
+  has `SwNMode` fields, but they are not the live state: a gateway with every
+  circuit on has been seen reporting `Sw1Mode` 0, `Sw2Mode` 1, `Sw3Mode` 0,
+  alongside `pro_load` `[1, 1, 1]`. `FranklinWHClient` keeps the runtime data
+  from `get_stats()`, which `Stats` does not expose, so this costs no extra call.
 - **Wiring changes.** Which entities exist depends on the merge flag at setup.
   Reload the integration after the circuits are rewired.
 
