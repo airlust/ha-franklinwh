@@ -869,9 +869,35 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
             return None
         return self.tou_schedule["template"].get("gridType")
 
+    async def _mode_change_applied(self, mode: Mode) -> bool:
+        """Report whether the gateway is now in the mode a failed set_mode asked for.
+
+        Never raises: this runs while handling a set_mode failure, and an error
+        here only means the change could not be confirmed.
+        """
+        target = WORK_MODE_TO_KEY.get(getattr(mode, "workMode", None))
+        if target is None:
+            return False
+        try:
+            await self._fetch_current_mode()
+        except Exception as err:  # noqa: BLE001 - unconfirmed, not fatal
+            _LOGGER.debug("Could not confirm mode change: %s", _describe(err))
+            return False
+        return self.current_mode == target
+
     async def async_set_mode(self, mode: Mode) -> None:
-        """Set the operating mode with retry logic."""
-        last_error = None
+        """Set the operating mode, retrying on transient errors.
+
+        A transient error from updateTouMode does not mean the change was lost.
+        The backend can take longer to answer than the client waits (switching to
+        Time of Use has timed out the read while the gateway changed mode anyway),
+        so before retrying or failing, ask the gateway which mode it is in. Without
+        that check the user is told the change failed when it succeeded.
+
+        Retrying is safe: the request carries the full target state (mode and
+        reserve), so sending it twice leaves the gateway where one send would.
+        """
+        last_error: BaseException | None = None
 
         for attempt in range(MAX_RETRIES + 1):
             try:
@@ -885,26 +911,41 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
                     _LOGGER.info("Successfully set mode after %d retry(ies)", attempt)
                 return
 
-            except (DeviceTimeoutException, GatewayOfflineException) as err:
+            except TRANSIENT_ERRORS as err:
                 last_error = err
+                _LOGGER.warning(
+                    "Transient error setting mode (attempt %d/%d): %s. "
+                    "Checking whether the gateway applied it anyway...",
+                    attempt + 1,
+                    MAX_RETRIES + 1,
+                    _describe(err),
+                )
+                # Give the gateway a moment to finish before asking.
+                await asyncio.sleep(RETRY_DELAY)
+
+                if await self._mode_change_applied(mode):
+                    _LOGGER.info(
+                        "Mode change was applied despite the error (%s)", _describe(err)
+                    )
+                    self.async_update_listeners()
+                    await self.async_request_refresh()
+                    return
 
                 if attempt < MAX_RETRIES:
-                    _LOGGER.warning(
-                        "Timeout setting mode (attempt %d/%d): %s. Retrying in %d seconds...",
-                        attempt + 1,
-                        MAX_RETRIES + 1,
-                        _describe(err),
-                        RETRY_DELAY,
-                    )
-                    await asyncio.sleep(RETRY_DELAY)
                     continue
 
-                _LOGGER.error("Failed to set mode after %d attempts: %s", MAX_RETRIES + 1, err)
-                raise UpdateFailed(f"Failed to set mode after {MAX_RETRIES + 1} attempts: {err}") from err
+                _LOGGER.error(
+                    "Failed to set mode after %d attempts: %s",
+                    MAX_RETRIES + 1,
+                    _describe(err),
+                )
+                raise UpdateFailed(
+                    f"Failed to set mode after {MAX_RETRIES + 1} attempts: {_describe(err)}"
+                ) from err
 
             except Exception as err:
                 _LOGGER.exception("Failed to set mode")
-                raise UpdateFailed(f"Failed to set mode: {err}") from err
+                raise UpdateFailed(f"Failed to set mode: {_describe(err)}") from err
 
         raise UpdateFailed(f"Failed to set mode: {last_error}") from last_error
 

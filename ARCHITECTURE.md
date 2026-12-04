@@ -41,7 +41,7 @@
 │  │  • _fetch_battery_capacity() - Sums aPower ratedCapacity (once)   │  │
 │  │  • _fetch_tou_schedule_if_needed() - Gets TOU (hourly)            │  │
 │  │  • async_refresh_tou_schedule() - Manual TOU refresh              │  │
-│  │  • async_set_mode() - Changes operating mode                       │  │
+│  │  • async_set_mode() - Changes mode; confirms it after an error   │  │
 │  │  • async_set_smart_switch_state() - Controls smart switches       │  │
 │  │                                                                     │  │
 │  │  Properties:                                                        │  │
@@ -468,6 +468,8 @@ custom_components/franklinwh/
 │   └── FranklinWHModeSelect
 │       ├── translation_key = "operating_mode" (option display names)
 │       └── Calls coordinator.async_set_mode()
+│           └── On a transient error, re-reads the mode before
+│               retrying or failing (the change often applied)
 │
 ├── switch.py                # Dynamic smart switch entities
 │   └── FranklinWHSmartSwitch

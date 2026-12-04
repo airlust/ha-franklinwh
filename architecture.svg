@@ -157,7 +157,7 @@
   <text class="body-text" x="720" y="460" text-anchor="start">• _async_update_data() - Main update loop</text>
   <text class="body-text" x="720" y="478" text-anchor="start">• _fetch_current_mode() - Gets operating mode</text>
   <text class="body-text" x="720" y="496" text-anchor="start">• _fetch_charging_limited() - Gets BMS status</text>
-  <text class="body-text" x="720" y="514" text-anchor="start">• async_set_mode() - Changes operating mode</text>
+  <text class="body-text" x="720" y="514" text-anchor="start">• async_set_mode() - Changes mode; confirms it after an error</text>
 
   <text class="subtitle-text" x="120" y="545" text-anchor="start">Stored Data:</text>
   <text class="body-text" x="140" y="565" text-anchor="start">• current_mode: str | None</text>
