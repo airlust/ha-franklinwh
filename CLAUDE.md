@@ -59,6 +59,8 @@ Transient backend conditions are listed once in `TRANSIENT_ERRORS` (`coordinator
 
 Other exceptions (like authentication errors) are not retried and immediately fail the update.
 
+`async_set_mode()` has its own loop, because a mode change is a user action rather than part of the update cycle. It catches the same `TRANSIENT_ERRORS`, and after each one calls `_mode_change_applied()` to ask the gateway which mode it is in **before** retrying or failing. A transient error on `updateTouMode` does not mean the change was lost: the backend can outlast the client's read timeout and still apply it, which showed up as "Failed to set mode" on a switch that had worked. Keep that check; do not report failure on the exception alone.
+
 ## Development Commands
 
 This is a Home Assistant custom component with no build process. Testing is done by:
