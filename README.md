@@ -82,6 +82,13 @@ This custom integration allows you to monitor and control your FranklinWH Whole 
 - `sensor.franklinwh_XXXXXX_grid_export_today` - Energy exported to grid today (kWh)
 - `sensor.franklinwh_XXXXXX_consumption_today` - Total energy consumed today (kWh)
 
+#### Per-Port Solar Sensors (aHub)
+On a system with an aHub, each solar input gets its own pair of sensors, numbered from 1:
+- `sensor.franklinwh_XXXXXX_solar_port_1_power` - Solar power on that input (kW)
+- `sensor.franklinwh_XXXXXX_solar_port_1_energy_today` - Solar energy on that input today (kWh)
+
+They separate two inverters that the Solar Power total combines. Each carries the gateway's own `port_index` and `port_status` as attributes. They appear only when the gateway reports per-port data, which an aGate does not, and a port added later appears after the integration is reloaded. Tested on one aHub with two inverters, where each port's daily total matched its inverter's own figure to within 1%.
+
 #### Diagnostic Sensors
 - `sensor.franklinwh_XXXXXX_grid_status` - Grid connection status (normal/down/offline)
 
