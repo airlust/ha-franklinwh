@@ -26,7 +26,7 @@ from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_GATEWAY_ID, DOMAIN
-from .coordinator import FranklinWHCoordinator
+from .coordinator import FranklinWHCoordinator, SolarPort
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -292,6 +292,14 @@ async def async_setup_entry(
         else:
             entities.append(FranklinWHSensor(coordinator, description, entry))
 
+    # One power and one energy sensor per aHub solar input reported at setup. A
+    # port that first appears later needs a reload of the integration. Ports are
+    # numbered from 1 in the gateway's index order; the unique id uses the index
+    # itself, so a change in what the gateway reports cannot swap two entities.
+    for number, index in enumerate(sorted(coordinator.solar_ports), start=1):
+        entities.append(FranklinWHSolarPortPowerSensor(coordinator, entry, index, number))
+        entities.append(FranklinWHSolarPortEnergySensor(coordinator, entry, index, number))
+
     async_add_entities(entities)
 
 
@@ -333,6 +341,91 @@ class FranklinWHAmbientTempSensor(FranklinWHSensor):
     def native_value(self) -> StateType:
         """Return the ambient temperature from coordinator."""
         return self.coordinator.ambient_temp
+
+
+class FranklinWHSolarPortSensor(FranklinWHSensor):
+    """Base for the per-port solar sensors, which read coordinator.solar_ports."""
+
+    def __init__(
+        self,
+        coordinator: FranklinWHCoordinator,
+        description: FranklinWHSensorEntityDescription,
+        entry: ConfigEntry,
+        index: int,
+    ) -> None:
+        """Initialize the sensor for the solar input with this gateway index."""
+        super().__init__(coordinator, description, entry)
+        self._index = index
+
+    @property
+    def _port(self) -> SolarPort | None:
+        return self.coordinator.solar_ports.get(self._index)
+
+    @property
+    def available(self) -> bool:
+        """Unavailable when the latest _status reply did not include this port."""
+        return super().available and self._port is not None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, int | None]:
+        """The gateway's index and status for the port, kept raw since neither is documented."""
+        port = self._port
+        return {"port_index": self._index, "port_status": port.status if port else None}
+
+
+class FranklinWHSolarPortPowerSensor(FranklinWHSolarPortSensor):
+    """Instantaneous power on one aHub solar input."""
+
+    def __init__(
+        self,
+        coordinator: FranklinWHCoordinator,
+        entry: ConfigEntry,
+        index: int,
+        number: int,
+    ) -> None:
+        """Initialize the sensor."""
+        description = FranklinWHSensorEntityDescription(
+            key=f"solar_port_{index}_power",
+            name=f"Solar Port {number} Power",
+            device_class=SensorDeviceClass.POWER,
+            native_unit_of_measurement=UnitOfPower.KILO_WATT,
+            state_class=SensorStateClass.MEASUREMENT,
+            suggested_display_precision=2,
+        )
+        super().__init__(coordinator, description, entry, index)
+
+    @property
+    def native_value(self) -> StateType:
+        """Return the port's power in kW."""
+        port = self._port
+        return port.power if port else None
+
+
+class FranklinWHSolarPortEnergySensor(FranklinWHSolarPortSensor):
+    """Energy produced today on one aHub solar input."""
+
+    def __init__(
+        self,
+        coordinator: FranklinWHCoordinator,
+        entry: ConfigEntry,
+        index: int,
+        number: int,
+    ) -> None:
+        """Initialize the sensor."""
+        description = FranklinWHSensorEntityDescription(
+            key=f"solar_port_{index}_energy_today",
+            name=f"Solar Port {number} Energy Today",
+            device_class=SensorDeviceClass.ENERGY,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        )
+        super().__init__(coordinator, description, entry, index)
+
+    @property
+    def native_value(self) -> StateType:
+        """Return the port's energy today in kWh."""
+        port = self._port
+        return port.energy_today if port else None
 
 
 class FranklinWHChargeRateSensor(FranklinWHSensor):

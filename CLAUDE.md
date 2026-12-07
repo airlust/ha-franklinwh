@@ -15,7 +15,7 @@ The integration uses the `franklinwh-python` library (https://github.com/richo/f
 - **Coordinator** (`coordinator.py`): Central data fetching layer using Home Assistant's `DataUpdateCoordinator`. Polls the FranklinWH API on `UPDATE_INTERVAL`. A single retry loop in `_async_update_data()` covers everything the cycle fetches — retries on `TRANSIENT_ERRORS`, applies adaptive backoff, then serves cached values for up to `MAX_STALE_CYCLES` before entities go unavailable. Manages authentication via `TokenFetcher` which handles automatic token refresh.
 
 - **Platforms**: The integration implements five Home Assistant platforms:
-  - `sensor.py`: Power sensors (solar, battery, grid, load, generator), battery SOC, daily energy totals, diagnostic sensors (grid status, ambient temperature), charging rate prediction sensors (current charge rate, time to full charge), and TOU rate sensors (current period, current rate, next period start, utility company, rate plan) - 22 sensors total
+  - `sensor.py`: Power sensors (solar, battery, grid, load, generator), battery SOC, daily energy totals, diagnostic sensors (grid status, ambient temperature), per-port solar power and energy today on an aHub (two sensors per solar input), charging rate prediction sensors (current charge rate, time to full charge), and TOU rate sensors (current period, current rate, next period start, utility company, rate plan) - 22 sensors total, plus two per aHub solar input
   - `binary_sensor.py`: Charging power limited indicator (shows when BMS is limiting charging power)
   - `button.py`: Manual TOU schedule refresh button
   - `select.py`: Operating mode selector (Time of Use, Self Consumption, Backup, Energy Optimizer — the last is read-only)
@@ -29,7 +29,7 @@ The integration uses the `franklinwh-python` library (https://github.com/richo/f
 2. **Data Fetching**: Coordinator calls `await client.get_stats()` every 60 seconds → Returns `Stats` object with `current` (instantaneous values) and `totals` (daily energy)
 3. **Mode Detection**: Coordinator calls `await client._switch_status()` for the raw `runingMode`, then resolves it against the gateway's TOU profile list (`getGatewayTouListV2`) and reads that profile's `workMode` → Stored as `coordinator.current_mode`, with the profile's own name in `coordinator.current_mode_name`
 4. **Charging Status**: Coordinator calls `await client._mqtt_send()` to get BMS charging limitation status → Stored as `coordinator.charging_power_limited`
-5. **Ambient Temperature**: Coordinator calls `await client._status()` to get ambient temperature from gateway → Stored as `coordinator.ambient_temp`
+5. **Ambient Temperature and Solar Ports**: `_fetch_status()` calls `await client._status()` once for both. `t_amb` → `coordinator.ambient_temp`. An aHub's `apbox20Pv` (parallel lists of port index, kW, kWh today, and status) → `coordinator.solar_ports` via `parse_apbox_pv()`, keyed by port index. An aGate reports `apbox20Pv` as a plain number, which yields no ports.
 6. **TOU Schedule**: Coordinator calls `await client._mqtt_send()` with endpoint 227 to fetch TOU rate schedule → Stored as `coordinator.tou_schedule`
 7. **Battery Capacity**: Coordinator calls `obtainApowersInfo` once and sums each unit's `ratedCapacity` → Stored as `coordinator.battery_capacity`
 8. **Entity Updates**: Platform entities extend `CoordinatorEntity` and access data via `self.coordinator.data` or coordinator properties
@@ -99,6 +99,7 @@ This is a Home Assistant custom component with no build process. Testing is done
    - `current_charge_rate`: Returns positive kW value when charging (abs of negative battery_use)
    - `time_to_full_charge`: Hours to full from the current charge rate and `battery_capacity`. Returns `0.0` at or above `BATTERY_FULL_SOC` and `None` below `MIN_MEANINGFUL_CHARGE_RATE`. Both thresholds are load-bearing: gateways need not ever report exactly 100 (an aHub sitting full reports 99.7 while the app shows 100), and a full battery still draws a balancing trickle, so comparing against exactly 100 and exactly 0 made the sensor divide a tiny remainder by a tiny rate and report hours for a battery that was already full.
    - `ambient_temp`: Temperature in Celsius from gateway
+   - `solar_ports`: Per-port aHub solar readings (`SolarPort`: power kW, energy_today kWh, status), keyed by the gateway's port index; empty when not reported
    - `charging_power_limited`: Boolean indicating if BMS is limiting charging power
    - `tou_current_period`: Current TOU period name (e.g., 'on-peak', 'off-peak')
    - `tou_current_rate`: Current electricity rate in $/kWh

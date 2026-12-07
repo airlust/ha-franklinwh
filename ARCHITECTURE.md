@@ -30,14 +30,14 @@
 │  │  │  - Implements retry logic (3 attempts, 3s delay)            │ │  │
 │  │  │  - Exposes data via coordinator.data (Stats object)         │ │  │
 │  │  │  - Stores current_mode, ambient_temp, charging_limited,     │ │  │
-│  │  │    tou_schedule                                              │ │  │
+│  │  │    solar_ports, tou_schedule                                │ │  │
 │  │  └─────────────────────────────────────────────────────────────┘ │  │
 │  │                                                                     │  │
 │  │  Key Methods:                                                       │  │
 │  │  • _async_update_data() - Main update loop                         │  │
 │  │  • _fetch_current_mode() - Gets operating mode via _switch_status │  │
 │  │  • _fetch_charging_limited() - Gets BMS limiting status           │  │
-│  │  • _fetch_ambient_temp() - Gets temperature via _status           │  │
+│  │  • _fetch_status() - Gets temperature, aHub solar via _status     │  │
 │  │  • _fetch_battery_capacity() - Sums aPower ratedCapacity (once)   │  │
 │  │  • _fetch_tou_schedule_if_needed() - Gets TOU (hourly)            │  │
 │  │  • async_refresh_tou_schedule() - Manual TOU refresh              │  │
@@ -72,6 +72,9 @@
 │  │  │ • Ambient Temp   │  │                  │  │  mode unknown   │  │ │
 │  │  │ • Charge Rate    │  └──────────────────┘  │                 │  │ │
 │  │  │ • Time to Full   │                        └─────────────────┘  │ │
+│  │  │ • Solar Port N   │                                             │ │
+│  │  │   Power, Energy  │                                             │ │
+│  │  │   (aHub only)    │                                             │ │
 │  │  │ • TOU Sensors:   │  ┌─────────────────┐                        │ │
 │  │  │   - Current Per. │  │  button.py      │                        │ │
 │  │  │   - Current Rate │  │                 │                        │ │
@@ -79,7 +82,8 @@
 │  │  │   - Utility Co.  │  │   Schedule      │                        │ │
 │  │  │   - Rate Plan    │  │                 │                        │ │
 │  │  │                  │  └─────────────────┘                        │ │
-│  │  │ Total: 22 sensors│  ┌─────────────────┐                        │ │
+│  │  │ Total: 22, +2 per│  ┌─────────────────┐                        │ │
+│  │  │ aHub solar port  │                                             │ │
 │  │  └──────────────────┘  │  switch.py      │                        │ │
 │  │                        │                 │                        │ │
 │  │                        │ • Smart Switch  │                        │ │
@@ -397,6 +401,7 @@ Rule: If library method is "async def" → use "await"
 │                                                                 │
 │  Special cases:                                                 │
 │  • Ambient Temp: Also requires ambient_temp is not None        │
+│  • Solar Port: Also requires the port in the latest _status    │
 │  • Charge Rate: Always available when coordinator succeeds     │
 │  • Time to Full: Always available when coordinator succeeds    │
 └─────────────────────────────────────────────────────────────────┘
@@ -462,6 +467,7 @@ custom_components/franklinwh/
 │   ├── SENSORS (descriptions)
 │   ├── FranklinWHSensor (base)
 │   ├── FranklinWHAmbientTempSensor
+│   ├── FranklinWHSolarPortPowerSensor, ...EnergySensor (per aHub port)
 │   ├── FranklinWHChargeRateSensor
 │   └── FranklinWHTimeToFullSensor
 │
