@@ -331,7 +331,7 @@
   <text class="body-text" x="140" y="1913" text-anchor="start">RETRY_DELAY = 3 seconds</text>
 
   <text class="subtitle-text" x="120" y="1945" text-anchor="start">Transient Errors (DeviceTimeoutException,</text>
-  <text class="subtitle-text" x="120" y="1962" text-anchor="start">GatewayOfflineException):</text>
+  <text class="subtitle-text" x="120" y="1962" text-anchor="start">GatewayOfflineException, login outages):</text>
   <text class="body-text" x="140" y="1985" text-anchor="start">1. Log warning with attempt number</text>
   <text class="body-text" x="140" y="2003" text-anchor="start">2. Wait 3 seconds</text>
   <text class="body-text" x="140" y="2021" text-anchor="start">3. Retry (up to 3 total attempts)</text>

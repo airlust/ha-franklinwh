@@ -13,6 +13,7 @@
     },
     "error": {
       "cannot_connect": "Failed to connect to FranklinWH. Please check your internet connection and try again.",
+      "service_unavailable": "FranklinWH's servers aren't responding properly right now, so they may be down. Your email and password were not rejected. Please try again in a few minutes.",
       "invalid_auth": "Invalid email or password. Please check your credentials.",
       "account_locked": "Your account has been locked. Please contact FranklinWH support.",
       "unknown": "An unexpected error occurred. Please try again."
