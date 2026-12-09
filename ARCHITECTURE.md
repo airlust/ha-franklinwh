@@ -450,6 +450,13 @@ custom_components/franklinwh/
 │   └── Requires: franklinwh>=0.4.1
 │
 ├── config_flow.py           # Configuration UI (not shown in detail)
+│   └── Retries server errors; reports them as service_unavailable,
+│       separately from cannot_connect and invalid_auth
+│
+├── cloud.py                 # Riding out FranklinWH cloud outages
+│   ├── RetryingTokenFetcher (login retried 3 times, 2s then 5s)
+│   ├── LoginUnavailable (raised when every attempt failed)
+│   └── is_cloud_outage() (5xx, timeouts, refused or dropped connections)
 │
 ├── const.py                 # Constants
 │   ├── DOMAIN = "franklinwh"
@@ -501,11 +508,26 @@ custom_components/franklinwh/
 ├──────────────────────────────┼──────────────────────────────────┤
 │  TRANSIENT_ERRORS            │  • Retry up to 3 times           │
 │  (DeviceTimeout, Gateway-    │  • Wait 5s then 15s              │
-│   Offline, httpx timeouts)   │  • Log warnings                  │
+│   Offline, httpx timeouts,   │  • Log warnings                  │
+│   refused/dropped connec-    │                                  │
+│   tions, LoginUnavailable)   │                                  │
 │                              │  • Then serve cached values for  │
 │                              │    up to MAX_STALE_CYCLES        │
 │                              │  • Applies to stats AND mode:    │
 │                              │    both survive a blip together  │
+├──────────────────────────────┼──────────────────────────────────┤
+│  Login server error, timeout │  • RetryingTokenFetcher retries  │
+│  or refused connection       │    3 times (2s, then 5s)         │
+│  (FranklinWH's login has     │  • Then LoginUnavailable, a      │
+│   returned intermittent 502s │    TRANSIENT_ERROR: the update   │
+│   for hours)                 │    cycle handles it as above     │
+│                              │  • First refresh: UpdateFailed   │
+│                              │    becomes ConfigEntryNotReady,  │
+│                              │    so HA retries setup itself    │
+│                              │  • Config flow: retried, then    │
+│                              │    "service_unavailable"         │
+│                              │  • Bad credentials and a locked  │
+│                              │    account are never retried     │
 ├──────────────────────────────┼──────────────────────────────────┤
 │  Mode unresolvable, gateway  │  • Log warning with value        │
 │  reachable (e.g. a mode      │  • Set current_mode = None       │
@@ -565,6 +587,13 @@ custom_components/franklinwh/
   a blip the sensors rode out dropped the mode to "unknown". The mode now shares
   the update cycle's retry, backoff and cached-value handling
 - User sees fewer "unavailable" states
+- **The login retries too.** The franklinwh library logs in once and raises on the
+  first bad response, and FranklinWH's login has returned intermittent 502s for
+  hours at a time. `RetryingTokenFetcher` (`cloud.py`) retries server errors,
+  timeouts and refused connections, never bad credentials. A login that still
+  fails raises `LoginUnavailable`, which is in `TRANSIENT_ERRORS`, so a token
+  refresh during an outage keeps cached values like any other blip instead of
+  taking every entity unavailable at once
 
 ### 5. **Pure Async Pattern**
 - Library methods are async, awaited directly

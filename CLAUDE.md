@@ -59,11 +59,24 @@ Transient backend conditions are listed once in `TRANSIENT_ERRORS` (`coordinator
 
 Other exceptions (like authentication errors) are not retried and immediately fail the update.
 
+**Login.** The franklinwh library logs in once and raises on the first bad response, and FranklinWH's login endpoint has returned intermittent HTTP 502s for hours at a time. Both the coordinator and the config flow therefore use `RetryingTokenFetcher` (`cloud.py`), never the library's `TokenFetcher` directly. It retries a server error (5xx), a timeout, or a refused or dropped connection up to `LOGIN_RETRY_DELAYS` allows, then raises `LoginUnavailable`. Bad credentials (`InvalidCredentialsException`), a locked account and other 4xx answers are never retried. `LoginUnavailable` is in `TRANSIENT_ERRORS`, so a token refresh that hits an outage while polling gets the update cycle's retries and cached values; on the first refresh the resulting `UpdateFailed` becomes `ConfigEntryNotReady` and Home Assistant retries setup by itself. The config flow retries a server error on its other calls too (`VALIDATE_RETRY_DELAYS`), but not on a `LoginUnavailable`, and reports an outage as `service_unavailable`, distinct from `cannot_connect` (which still covers gateway errors such as `GatewayOfflineException`) and `invalid_auth`. `is_cloud_outage()` decides what counts as an outage.
+
 `async_set_mode()` has its own loop, because a mode change is a user action rather than part of the update cycle. It catches the same `TRANSIENT_ERRORS`, and after each one calls `_mode_change_applied()` to ask the gateway which mode it is in **before** retrying or failing. A transient error on `updateTouMode` does not mean the change was lost: the backend can outlast the client's read timeout and still apply it, which showed up as "Failed to set mode" on a switch that had worked. Keep that check; do not report failure on the exception alone.
 
 ## Development Commands
 
-This is a Home Assistant custom component with no build process. Testing is done by:
+This is a Home Assistant custom component with no build process.
+
+Automated tests use `pytest-homeassistant-custom-component`:
+
+```
+python -m venv venv && venv/bin/pip install -r requirements_test.txt
+venv/bin/python -m pytest
+```
+
+`tests/conftest.py` routes the franklinwh library's HTTP clients to a scripted fake login server (`login_server`), so login behavior is tested end to end without the network, and zeroes the retry delays.
+
+Testing against a real system is done by:
 
 1. **Installation**: Copy `custom_components/franklinwh` to your Home Assistant's `custom_components` directory
 2. **Restart**: Restart Home Assistant to load the integration

@@ -11,7 +11,7 @@ import time
 from typing import Any
 
 import httpx
-from franklinwh import Client, Mode, Stats, TokenFetcher
+from franklinwh import Client, Mode, Stats
 from franklinwh.client import DeviceTimeoutException, GatewayOfflineException, InvalidDataException
 
 from homeassistant.core import HomeAssistant
@@ -19,6 +19,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 
+from .cloud import LoginUnavailable, RetryingTokenFetcher
 from .const import CONF_GATEWAY_ID, DOMAIN, UPDATE_INTERVAL, WORK_MODE_TO_KEY
 
 _LOGGER = logging.getLogger(__name__)
@@ -73,6 +74,13 @@ TRANSIENT_ERRORS = (
     InvalidDataException,
     httpx.ReadTimeout,
     httpx.ConnectTimeout,
+    # The connection was refused or dropped before an answer came back.
+    httpx.ConnectError,
+    httpx.RemoteProtocolError,
+    # The login (token refresh) failed on every attempt with a server error or
+    # timeout; see cloud.py. Bad credentials are a different exception and are
+    # not retried.
+    LoginUnavailable,
 )
 
 # Per-attempt retry delays for the main stats refresh
@@ -214,7 +222,8 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
         self.email = email
         self.password = password
         self.gateway_id = gateway_id
-        self._token_fetcher = TokenFetcher(email, password)
+        # Retries the login through brief FranklinWH server errors (cloud.py).
+        self._token_fetcher = RetryingTokenFetcher(email, password)
         # Client will be created in first update to avoid blocking I/O in __init__
         self._client: Client | None = None
         # Serialize all franklinwh client network calls to avoid overlapping
