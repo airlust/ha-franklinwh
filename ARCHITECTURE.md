@@ -26,11 +26,12 @@
 │  │  │  Core Responsibilities:                                      │ │  │
 │  │  │  - Manages data fetching on UPDATE_INTERVAL (60s)           │ │  │
 │  │  │  - Handles authentication via TokenFetcher                  │ │  │
-│  │  │  - Maintains franklinwh.Client instance                     │ │  │
+│  │  │  - Maintains FranklinWHClient (franklinwh.Client subclass)  │ │  │
 │  │  │  - Implements retry logic (3 attempts, 3s delay)            │ │  │
 │  │  │  - Exposes data via coordinator.data (Stats object)         │ │  │
 │  │  │  - Stores current_mode, ambient_temp, charging_limited,     │ │  │
-│  │  │    solar_ports, tou_schedule                                │ │  │
+│  │  │    solar_ports, tou_schedule, smart_circuits_installed,     │ │  │
+│  │  │    smart_circuit_config                                     │ │  │
 │  │  └─────────────────────────────────────────────────────────────┘ │  │
 │  │                                                                     │  │
 │  │  Key Methods:                                                       │  │
@@ -39,10 +40,11 @@
 │  │  • _fetch_charging_limited() - Gets BMS limiting status           │  │
 │  │  • _fetch_status() - Gets temperature, aHub solar via _status     │  │
 │  │  • _fetch_battery_capacity() - Sums aPower ratedCapacity (once)   │  │
+│  │  • _fetch_smart_circuits_installed() - Detects module (once)      │  │
 │  │  • _fetch_tou_schedule_if_needed() - Gets TOU (hourly)            │  │
 │  │  • async_refresh_tou_schedule() - Manual TOU refresh              │  │
 │  │  • async_set_mode() - Changes mode; confirms it after an error   │  │
-│  │  • async_set_smart_switch_state() - Controls smart switches       │  │
+│  │  • async_set_smart_switch_state(circuits, on) - Smart circuits    │  │
 │  │                                                                     │  │
 │  │  Properties:                                                        │  │
 │  │  • current_charge_rate - Calculated from battery_use              │  │
@@ -50,6 +52,8 @@
 │  │  • tou_current_period - Current rate period name                  │  │
 │  │  • tou_current_rate - Current electricity rate                    │  │
 │  │  • tou_next_period_start - Next period start time                 │  │
+│  │  • smart_circuits_merged - Circuits 1+2 wired as one (SwMerge)    │  │
+│  │  • smart_circuit_name(n) (311) / smart_circuit_is_on(n) (pro_load)│  │
 │  └──────────────────┬──────────────────────────────────────────────────┘  │
 │                     │                                                     │
 │                     │ Data Distribution                                  │
@@ -83,16 +87,18 @@
 │  │  │   - Rate Plan    │  │                 │                        │ │
 │  │  │                  │  └─────────────────┘                        │ │
 │  │  │ Total: 22, +2 per│  ┌─────────────────┐                        │ │
-│  │  │ aHub solar port  │                                             │ │
-│  │  └──────────────────┘  │  switch.py      │                        │ │
-│  │                        │                 │                        │ │
-│  │                        │ • Smart Switch  │                        │ │
-│  │                        │   Controls      │                        │ │
-│  │                        │                 │                        │ │
-│  │                        │  Dynamically    │                        │ │
-│  │                        │  created based  │                        │ │
-│  │                        │  on gateway     │                        │ │
-│  │                        │  configuration  │                        │ │
+│  │  │ aHub solar port  │  │  switch.py      │                        │ │
+│  │  │                  │  │                 │                        │ │
+│  │  │ Smart Circuits   │  │                 │                        │ │
+│  │  │ (if installed):  │  │ • One switch    │                        │ │
+│  │  │ • Circuit power  │  │   per circuit,  │                        │ │
+│  │  │   & energy (W,Wh)│  │   named from    │                        │ │
+│  │  │ • Merged 1+2     │  │   the app       │                        │ │
+│  │  │   combined + legs│  │ • Merged 1+2 →  │                        │ │
+│  │  │ • V2L power,     │  │   one switch    │                        │ │
+│  │  │   export, import │  │                 │                        │ │
+│  │  │ +7 (or +9 merged)│  │ Only if Smart   │                        │ │
+│  │  └──────────────────┘  │ Circuits found  │                        │ │
 │  │                        └─────────────────┘                        │ │
 │  └─────────────────────────────────────────────────────────────────────┘ │
 └───────────────────────────────┬─────────────────────────────────────────┘
@@ -100,14 +106,16 @@
                                 │ Uses
                                 ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                    franklinwh Library (v0.4.1+)                          │
+│                    franklinwh Library (v2026.2.0+)                       │
 │  ┌───────────────────────────────────────────────────────────────────┐  │
 │  │  Client (Async)                                                   │  │
-│  │  • async def get_stats() -> Stats                                │  │
-│  │  • async def _switch_status() -> dict                            │  │
+│  │  • async def get_stats() -> Stats  (runtime data + cmdType 353)  │  │
+│  │  • async def _switch_status() -> dict  (cmdType 311)             │  │
+│  │  • async def _switch_usage() -> dict  (cmdType 353, overridden)  │  │
 │  │  • async def _mqtt_send(payload) -> dict                         │  │
-│  │  • def set_mode(mode: Mode) -> None (sync)                       │  │
-│  │  • def set_smart_switch_state(id, state) -> None (sync)          │  │
+│  │  • async def get_accessories() -> list                           │  │
+│  │  • async def set_mode(mode: Mode) -> None                        │  │
+│  │  • async def set_smart_switch_state(SwitchState) -> dict         │  │
 │  └───────────────────────────────────────────────────────────────────┘  │
 │  ┌───────────────────────────────────────────────────────────────────┐  │
 │  │  TokenFetcher                                                     │  │
@@ -118,6 +126,7 @@
 │  │  Data Models                                                      │  │
 │  │  • Stats (current + totals)                                       │  │
 │  │  • Mode enum (TOU=9322, SELF=9323, BACKUP=9324)                  │  │
+│  │  • SwitchState (3-tuple: True / False / None = unchanged)         │  │
 │  └───────────────────────────────────────────────────────────────────┘  │
 └───────────────────────────────┬─────────────────────────────────────────┘
                                 │
@@ -336,6 +345,64 @@ Note that one observed aHub reports a `runingMode` for this mode that matches
 none of its profile ids, so the two disagree. That is exactly the case the
 `currendId` fallback above handles.
 
+## Smart Circuits
+
+The Smart Circuits module is optional. When it is installed, the integration adds
+power and energy sensors for each circuit and a switch to turn each one on and
+off. None of this needs extra API calls per poll:
+
+| Data | Source | Already fetched for |
+|---|---|---|
+| Power and lifetime energy per circuit | cmdType 353, inside `get_stats()` | stats |
+| Live on/off state (`runtimeData.pro_load`, 1 = on) | `getDeviceCompositeInfo`, inside `get_stats()` | stats |
+| Names (`SwNName`), merge flag (`SwMerge`) | cmdType 311, `_switch_status()` | operating mode |
+| Whether a module is installed | `getAccessoryList` | — (once, at startup) |
+
+```
+  cmdType 353 reply              Stats field           Sensor
+  ─────────────────              ───────────           ──────
+  SW1ExpPower      (W)   ──▶  current.switch_1_load ──▶ Circuit 1 Power
+  SW2ExpPower      (W)   ──▶  current.switch_2_load ──▶ Circuit 2 Power
+  CarSWPower       (W)   ──▶  current.v2l_use       ──▶ V2L Power
+  SW1ExpEnergy     (Wh)  ──▶  totals.switch_1_use   ──▶ Circuit 1 Energy
+  SW2ExpEnergy     (Wh)  ──▶  totals.switch_2_use   ──▶ Circuit 2 Energy
+  CarSWExpEnergy   (Wh)  ──▶  totals.v2l_export     ──▶ V2L Export Energy
+  CarSWImpEnergy   (Wh)  ──▶  totals.v2l_import     ──▶ V2L Import Energy
+```
+
+- **Units differ from the rest of the integration.** These readings are W and
+  Wh, where the runtime data is kW and kWh. The energy readings are lifetime
+  counters, not daily totals, and use `total_increasing`.
+- **There is no circuit 3 field.** The gateway reports circuit 3 as the car/V2L
+  switch, so its readings are the V2L sensors.
+- **Merged circuits.** When `SwMerge` is 1, circuits 1 and 2 form one 240 V
+  circuit and each reports one leg, roughly half the load. The integration adds
+  a combined sensor that sums them and keeps the per-leg readings, disabled by
+  default. It also creates a single switch, since the two must never be set to
+  different states.
+- **Placeholder values.** Unused circuits report `65534`. `FranklinWHClient`
+  replaces it with `None`; otherwise it would show up as a 65 kWh jump in the
+  Energy dashboard.
+- **No module, or refused queries.** `get_stats()` gathers the 353 query with
+  the runtime data, so a failure there would take every sensor unavailable.
+  `FranklinWHClient._switch_usage()` turns code 181 ("Operation without
+  permission") into empty readings for that cycle, and skips the query entirely
+  once detection says there is no module. Transient errors still propagate to
+  the update cycle as usual.
+- **Detection.** `getAccessoryList` is checked for a Smart Circuits
+  `accessoryType` (4, 202, 204 or 302 have been reported). Some AU accounts
+  don't list the module there, so a named circuit in the 311 reply counts too.
+  Detection is retried each cycle until it succeeds. The sensor and switch
+  platforms add their entities as soon as it does, which is normally during the
+  first refresh.
+- **On/off state comes from `pro_load`, not the 311 reply.** The 311 reply also
+  has `SwNMode` fields, but they are not the live state: a gateway with every
+  circuit on has been seen reporting `Sw1Mode` 0, `Sw2Mode` 1, `Sw3Mode` 0,
+  alongside `pro_load` `[1, 1, 1]`. `FranklinWHClient` keeps the runtime data
+  from `get_stats()`, which `Stats` does not expose, so this costs no extra call.
+- **Wiring changes.** Which entities exist depends on the merge flag at setup.
+  Reload the integration after the circuits are rewired.
+
 ## Async/Await Pattern
 
 ```
@@ -447,7 +514,7 @@ custom_components/franklinwh/
 │   └── async_setup_entry() - Creates coordinator, sets up platforms
 │
 ├── manifest.json            # Integration metadata
-│   └── Requires: franklinwh>=0.4.1
+│   └── Requires: franklinwh>=2026.2.0
 │
 ├── config_flow.py           # Configuration UI (not shown in detail)
 │   └── Retries server errors; reports them as service_unavailable,
@@ -465,6 +532,7 @@ custom_components/franklinwh/
 │   └── WORK_MODE_TO_KEY (gateway workMode enum → mode key)
 │
 ├── coordinator.py           # ⭐ Core data management
+│   ├── FranklinWHClient (soft-fails / skips the 353 smart-circuit query)
 │   ├── FranklinWHCoordinator
 │   ├── _resolve_mode_from_tou_list() (mode lookup, no id table)
 │   ├── Retry logic (MAX_RETRIES=2, RETRY_DELAY=3s)
@@ -476,7 +544,9 @@ custom_components/franklinwh/
 │   ├── FranklinWHAmbientTempSensor
 │   ├── FranklinWHSolarPortPowerSensor, ...EnergySensor (per aHub port)
 │   ├── FranklinWHChargeRateSensor
-│   └── FranklinWHTimeToFullSensor
+│   ├── FranklinWHTimeToFullSensor
+│   ├── SMART_CIRCUIT_SENSORS (added once a module is detected)
+│   └── FranklinWHSmartCircuitSensor (named from the app)
 │
 ├── binary_sensor.py         # 1 binary sensor
 │   └── FranklinWHChargingLimitedSensor
@@ -488,8 +558,8 @@ custom_components/franklinwh/
 │           └── On a transient error, re-reads the mode before
 │               retrying or failing (the change often applied)
 │
-├── switch.py                # Dynamic smart switch entities
-│   └── FranklinWHSmartSwitch
+├── switch.py                # Smart circuit switches (if installed)
+│   └── FranklinWHSmartCircuit (merged 1+2 → one entity)
 │       └── Calls coordinator.async_set_smart_switch_state()
 │
 ├── strings.json             # Source translations
@@ -548,6 +618,11 @@ custom_components/franklinwh/
 │  Charging limited fetch fail │  • Log debug message             │
 │                              │  • Set charging_limited = None   │
 │                              │  • Binary sensor unavailable     │
+├──────────────────────────────┼──────────────────────────────────┤
+│  Smart circuit query refused │  • Readings None for that cycle  │
+│  (code 181)                  │  • Rest of the update unaffected │
+│                              │  • Query skipped entirely once   │
+│                              │    no module is detected         │
 ├──────────────────────────────┼──────────────────────────────────┤
 │  Authentication errors       │  • Raise ConfigEntryAuthFailed   │
 │                              │  • Trigger re-authentication     │

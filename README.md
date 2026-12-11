@@ -12,6 +12,7 @@ This custom integration allows you to monitor and control your FranklinWH Whole 
   - Grid import/export power
   - Home load consumption
   - Generator power (if equipped)
+  - Per-circuit power and energy for Smart Circuits and V2L (if equipped)
 
 - **Battery Monitoring**
   - State of charge (SOC)
@@ -25,7 +26,7 @@ This custom integration allows you to monitor and control your FranklinWH Whole 
 
 - **System Control**
   - Switch between operating modes (Time of Use, Self Consumption, Backup)
-  - Control smart circuits (if equipped)
+  - Turn smart circuits on and off (if equipped)
 
 - **Diagnostic Sensors**
   - Grid status monitoring
@@ -108,7 +109,36 @@ They separate two inverters that the Solar Power total combines. Each carries th
   name for the active profile, which is usually the rate plan (e.g. `EV2A`).
 
 #### Smart Circuits
-- `switch.franklinwh_XXXXXX_circuit_X` - Control individual smart circuits (if equipped)
+One switch per circuit, named after the circuit in the FranklinWH app (falling
+back to "Circuit 1" etc.). When circuits 1 and 2 are merged into a single 240 V
+circuit, they get one switch, since they must always be switched together.
+
+### Smart Circuits Sensors
+
+Created only when the gateway has a Smart Circuits module. Like the switches,
+they take their names from the FranklinWH app, so a circuit named "Water Heater"
+gets `Water Heater Power` and `Water Heater Energy`.
+
+Unlike the other sensors, the gateway reports these in **W and Wh**, and the
+energy sensors are **lifetime** totals rather than daily ones. They use
+`total_increasing`, so they work as individual devices in the Energy dashboard.
+
+| Sensor | Created when | Unit |
+|---|---|---|
+| Circuit 1 Power / Energy | circuits not merged | W / Wh |
+| Circuit 2 Power / Energy | circuits not merged | W / Wh |
+| Circuit 1+2 Power / Energy | circuits 1 and 2 merged | W / Wh |
+| Circuit 1+2 L1 / L2 Power / Energy | circuits 1 and 2 merged (disabled by default) | W / Wh |
+| V2L Power | always | W |
+| V2L Export Energy / V2L Import Energy | always | Wh |
+
+When circuits 1 and 2 are merged, each reports one leg of the 240 V circuit, so
+each carries roughly half the load. The `Circuit 1+2` sensors add them back
+together. The per-leg readings are still available if you enable them.
+
+The gateway reports **circuit 3 as the V2L (car) switch**: there is no separate
+circuit 3 reading. Whatever is on circuit 3 appears in the V2L sensors, and its
+consumption counts as V2L Export.
 
 ## Energy Dashboard Integration
 
@@ -142,12 +172,18 @@ The integration polls the FranklinWH API every 30 seconds by default to fetch up
 - Review Home Assistant logs for detailed error messages
 
 ### Smart Circuits Not Appearing
-Smart circuit switches will only appear if your FranklinWH system has smart circuits configured. The exact implementation depends on how your system exposes this data through the API.
+Smart circuit switches and sensors only appear if the gateway reports a Smart
+Circuits module, either in its accessory list or with a named circuit. Check
+**Settings → Device Info → Accessories** in the FranklinWH app. The log records
+`Smart Circuits module detected` or `not installed` at startup.
+
+If you rewire the circuits (merge or unmerge circuits 1 and 2), reload the
+integration so the entities match the new layout.
 
 ## Known Limitations
 
 - **Energy Optimizer**: Reported when active, but cannot be selected from Home Assistant — the `franklinwh` library has no way to set it. Use the FranklinWH app.
-- **Smart Circuits**: The smart circuit implementation is basic and may need adjustments based on your specific system configuration
+- **Smart Circuits**: Circuit 3 is reported by the gateway as the V2L switch, so it has no separately named sensors. A circuit 3 switch is always created, including on two-circuit hardware.
 - **SOC Parameter**: When changing modes, the state-of-charge parameter is set to 100% by default
 
 ## Credits

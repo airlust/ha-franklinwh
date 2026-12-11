@@ -11,7 +11,8 @@ import time
 from typing import Any
 
 import httpx
-from franklinwh import Client, Mode, Stats
+from franklinwh import Client, Mode, Stats, SwitchState
+from franklinwh import client as franklinwh_client
 from franklinwh.client import DeviceTimeoutException, GatewayOfflineException, InvalidDataException
 
 from homeassistant.core import HomeAssistant
@@ -82,6 +83,108 @@ TRANSIENT_ERRORS = (
     # not retried.
     LoginUnavailable,
 )
+
+# --- Smart Circuits -----------------------------------------------------------
+#
+# get_stats() always fetches cmdType 353 (smart-circuit usage) alongside the main
+# runtime data, so the per-circuit readings arrive with every update at no extra
+# cost. The reply has SW1* and SW2* fields plus CarSW*, and nothing named SW3: the
+# gateway reports circuit 3 as the car/V2L switch.
+#
+# Unlike the runtime data (kW / kWh), these values are watts and watt-hours, and
+# the energy figures are lifetime counters rather than daily totals.
+
+# Fields get_stats() reads from the 353 reply.
+SWITCH_USAGE_FIELDS = (
+    "SW1ExpPower",
+    "SW2ExpPower",
+    "CarSWPower",
+    "SW1ExpEnergy",
+    "SW2ExpEnergy",
+    "CarSWExpEnergy",
+    "CarSWImpEnergy",
+)
+
+# Placeholder values the gateway reports for unused circuits (e.g. an idle V2L
+# port sits at 65534 permanently). Passing them through would put a 65 kWh spike
+# into every total_increasing energy sensor.
+SWITCH_USAGE_SENTINELS = frozenset({65534, 65535})
+
+# getAccessoryList accessoryType values that denote a Smart Circuits module. The
+# library's AccessoryType enum says 4; other installations have been seen to
+# report 202/204 (US) and 302 (AU).
+SMART_CIRCUIT_ACCESSORY_TYPES = frozenset({4, 202, 204, 302})
+
+# Code 181 ("Operation without permission") comes back from the 353 query when
+# the account has no Smart Circuits module, and occasionally even when it does.
+# Newer franklinwh releases raise PermissionDeniedException for it; 2026.3.0 and
+# earlier fail the assert in _mqtt_send with an AssertionError instead.
+PermissionDeniedException = getattr(
+    franklinwh_client, "PermissionDeniedException", None
+)
+
+
+def _is_permission_denied(err: BaseException) -> bool:
+    """Return True for the gateway's code 181 response, however it was raised."""
+    if PermissionDeniedException is not None and isinstance(err, PermissionDeniedException):
+        return True
+    return isinstance(err, AssertionError) and str(err).startswith("181:")
+
+
+class FranklinWHClient(Client):
+    """franklinwh Client whose smart-circuit query can't fail the whole update.
+
+    get_stats() gathers the runtime data and the 353 smart-circuit usage query
+    together, so an error from the latter would otherwise take every sensor
+    unavailable, including on gateways that have no Smart Circuits at all.
+    Overriding _switch_usage() keeps the library's own Stats parsing while:
+
+    - skipping the 353 query entirely once we know there is no module installed
+    - turning a code 181 response into "no reading" for this cycle
+    - replacing placeholder values with None
+
+    Transient errors (timeouts, gateway offline) still propagate, so they get
+    the update cycle's normal retry and stale-data handling.
+
+    It also keeps the runtime data get_stats() fetched, which Stats doesn't
+    expose but which carries the live smart-circuit relay state (pro_load).
+    """
+
+    # Set by the coordinator once accessory detection says there is no module.
+    skip_switch_usage: bool = False
+    # runtimeData from the most recent getDeviceCompositeInfo reply.
+    last_runtime_data: dict | None = None
+
+    async def get_composite_info(self):
+        info = await _async_resolve(super().get_composite_info())
+        runtime = info.get("runtimeData") if isinstance(info, dict) else None
+        if isinstance(runtime, dict):
+            self.last_runtime_data = runtime
+        return info
+
+    async def _switch_usage(self) -> dict:
+        if self.skip_switch_usage:
+            return dict.fromkeys(SWITCH_USAGE_FIELDS)
+
+        try:
+            data = await _async_resolve(super()._switch_usage())
+        except Exception as err:
+            if not _is_permission_denied(err):
+                raise
+            _LOGGER.debug("Smart circuit usage query refused (code 181); no readings this cycle")
+            return dict.fromkeys(SWITCH_USAGE_FIELDS)
+
+        if not isinstance(data, dict):
+            return dict.fromkeys(SWITCH_USAGE_FIELDS)
+
+        cleaned = dict(data)
+        for field in SWITCH_USAGE_FIELDS:
+            if cleaned.get(field) in SWITCH_USAGE_SENTINELS:
+                cleaned[field] = None
+            else:
+                cleaned.setdefault(field, None)
+        return cleaned
+
 
 # Per-attempt retry delays for the main stats refresh
 UPDATE_RETRY_DELAYS = [5, 15]  # seconds between update retries
@@ -225,7 +328,7 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
         # Retries the login through brief FranklinWH server errors (cloud.py).
         self._token_fetcher = RetryingTokenFetcher(email, password)
         # Client will be created in first update to avoid blocking I/O in __init__
-        self._client: Client | None = None
+        self._client: FranklinWHClient | None = None
         # Serialize all franklinwh client network calls to avoid overlapping
         # requests (which can trigger token/auth edge cases).
         self._client_lock = asyncio.Lock()
@@ -245,6 +348,16 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
         self.battery_capacity: float = DEFAULT_BATTERY_CAPACITY
         self._battery_capacity_fetched: bool = False
         self.tou_schedule: dict | None = None  # TOU rate schedule data
+        # Smart Circuits. None until accessory detection succeeds; see
+        # _fetch_smart_circuits_installed().
+        self.smart_circuits_installed: bool | None = None
+        # Latest cmdType 311 reply: circuit names (SwNName) and whether circuits
+        # 1 and 2 are merged (SwMerge). Fetched every cycle anyway for the
+        # operating mode. Its SwNMode fields are NOT the live state: a gateway
+        # with every circuit on has been seen reporting Sw1Mode 0, Sw2Mode 1.
+        self.smart_circuit_config: dict | None = None
+        # Live relay state per circuit, from runtimeData.pro_load (1 = on).
+        self.smart_circuit_relays: list | None = None
         self._last_tou_fetch: float = 0  # Timestamp of last TOU fetch
 
         # Adaptive polling/backoff state
@@ -257,7 +370,7 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
         if self._client is None:
             # Create client directly - do NOT use executor as Client creates
             # an httpx.AsyncClient that must be bound to the main event loop
-            self._client = Client(self._token_fetcher, self.gateway_id)
+            self._client = FranklinWHClient(self._token_fetcher, self.gateway_id)
 
     def _set_update_interval(self, new_interval: timedelta, reason: str) -> None:
         """Update coordinator polling interval (adaptive backoff)."""
@@ -306,9 +419,19 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
                 async with self._client_lock:
                     stats = await _async_resolve(self._client.get_stats())
 
+                # Smart circuit relay state rides along in the same runtime data.
+                relays = (self._client.last_runtime_data or {}).get("pro_load")
+                if isinstance(relays, list):
+                    self.smart_circuit_relays = list(relays)
+
                 # Fetch current mode. Shares this loop's retry/backoff/stale-data
                 # handling rather than having its own.
                 await self._fetch_current_mode()
+
+                # Detect a Smart Circuits module (no-op after the first success).
+                # After the mode fetch, whose 311 reply is the fallback signal.
+                # Once known absent, later cycles skip the 353 query.
+                await self._fetch_smart_circuits_installed()
 
                 # Fetch charging power limited status
                 await self._fetch_charging_limited()
@@ -540,6 +663,11 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
             async with self._client_lock:
                 status = await _async_resolve(self._client._switch_status())
 
+            # The same 311 reply carries the smart circuits' names, state and
+            # merge flag; keep it rather than asking the gateway twice.
+            if isinstance(status, dict):
+                self.smart_circuit_config = status
+
             if not status or "runingMode" not in status:
                 _LOGGER.warning("_switch_status() returned None or missing runingMode")
                 self.current_mode = None
@@ -583,6 +711,71 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
             _LOGGER.error("Failed to fetch current mode: %s. Mode will be unavailable.", mode_err, exc_info=True)
             self.current_mode = None
             self.current_mode_name = None
+
+    async def _fetch_smart_circuits_installed(self) -> None:
+        """Detect whether a Smart Circuits module is installed, once.
+
+        Primary source is getAccessoryList. Some accounts (notably AU) don't list
+        the module there, so if it isn't found, the last 311 reply is checked for
+        a named circuit, which only a configured module has.
+
+        Like battery capacity, this is retried each cycle until it succeeds and
+        never fails the update: until it is known, the 353 query still runs and
+        its failures are soft (see FranklinWHClient).
+        """
+        if self.smart_circuits_installed is not None or self._client is None:
+            return
+
+        try:
+            async with self._client_lock:
+                accessories = await _async_resolve(self._client.get_accessories())
+        except Exception as err:
+            _LOGGER.debug("Could not fetch accessory list: %s", _describe(err))
+            return
+
+        installed = any(
+            isinstance(item, dict)
+            and item.get("accessoryType") in SMART_CIRCUIT_ACCESSORY_TYPES
+            for item in accessories or []
+        )
+
+        if not installed:
+            if self.smart_circuit_config is None:
+                # No 311 reply to check yet; decide next cycle.
+                return
+            installed = self.smart_circuit_name(1) is not None
+
+        self.smart_circuits_installed = installed
+        self._client.skip_switch_usage = not installed
+        _LOGGER.info(
+            "Smart Circuits module %s", "detected" if installed else "not installed"
+        )
+
+    @property
+    def smart_circuits_merged(self) -> bool:
+        """Whether circuits 1 and 2 are merged into a single 240 V circuit."""
+        return bool(self.smart_circuit_config and self.smart_circuit_config.get("SwMerge") == 1)
+
+    def smart_circuit_name(self, circuit: int) -> str | None:
+        """Name the FranklinWH app gives a circuit (1-3), or None if unnamed."""
+        if not self.smart_circuit_config:
+            return None
+        name = self.smart_circuit_config.get(f"Sw{circuit}Name")
+        if not isinstance(name, str):
+            return None
+        return name.strip() or None
+
+    def smart_circuit_is_on(self, circuit: int) -> bool | None:
+        """Live on/off state of a circuit (1-3) from pro_load, or None if unknown."""
+        relays = self.smart_circuit_relays
+        if not relays or len(relays) < circuit:
+            return None
+        relay = relays[circuit - 1]
+        if relay == 1:
+            return True
+        if relay == 0:
+            return False
+        return None
 
     async def _fetch_battery_capacity(self) -> None:
         """Fetch total usable battery capacity from the gateway, once.
@@ -1062,15 +1255,32 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
 
         raise UpdateFailed(f"Failed to set mode: {last_error}") from last_error
 
-    async def async_set_smart_switch_state(self, switch_id: str, state: bool) -> None:
-        """Set smart switch state with retry logic."""
+    async def async_set_smart_switch_state(self, circuits: tuple[int, ...], state: bool) -> None:
+        """Turn one or more smart circuits (numbered 1-3) on or off, with retry logic.
+
+        Circuits not listed are left unchanged. Merged circuits 1 and 2 must be
+        passed together; the library refuses to set them to different values.
+        """
+        desired: list[bool | None] = [None, None, None]
+        for circuit in circuits:
+            desired[circuit - 1] = state
+        switch_state = SwitchState(desired)
         last_error = None
 
         for attempt in range(MAX_RETRIES + 1):
             try:
                 # set_smart_switch_state is async, await it directly (not via executor)
                 async with self._client_lock:
-                    await _async_resolve(self._client.set_smart_switch_state(switch_id, state))
+                    await _async_resolve(self._client.set_smart_switch_state(switch_state))
+
+                # Reflect the new state right away; the gateway's own report
+                # follows on the refresh.
+                if self.smart_circuit_relays is not None:
+                    for circuit in circuits:
+                        if circuit <= len(self.smart_circuit_relays):
+                            self.smart_circuit_relays[circuit - 1] = int(state)
+                    self.async_update_listeners()
+
                 # Success! Request immediate refresh
                 await self.async_request_refresh()
 
