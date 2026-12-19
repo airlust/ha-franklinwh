@@ -245,6 +245,7 @@
   <text class="small-text" x="965" y="848" text-anchor="start">  from the FranklinWH app</text>
   <text class="small-text" x="965" y="863" text-anchor="start">• Merged 1+2 → one switch</text>
   <text class="small-text" x="965" y="878" text-anchor="start">• State: runtimeData.pro_load</text>
+  <text class="small-text" x="965" y="893" text-anchor="start">• Circuit 3: if named / V2L data</text>
 
   <text class="body-text" x="955" y="910" text-anchor="start">Smart Circuit Sensors</text>
   <text class="small-text" x="965" y="925" text-anchor="start">(sensor.py, W / Wh)</text>

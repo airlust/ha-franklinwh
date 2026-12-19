@@ -765,6 +765,27 @@ class FranklinWHCoordinator(DataUpdateCoordinator[Stats]):
             return None
         return name.strip() or None
 
+    @property
+    def smart_circuit_3_present(self) -> bool:
+        """Whether circuit 3 (the car/V2L switch) appears to be in use.
+
+        Two-circuit modules still report a circuit 3 slot, so it only counts when
+        the app has named it or the 353 reply carries a real V2L reading (unused
+        slots report placeholders, which FranklinWHClient turns into None).
+        """
+        if self.smart_circuit_name(3) is not None:
+            return True
+        stats = self.data
+        if stats is None:
+            return False
+        current, totals = stats.current, stats.totals
+        readings = (
+            getattr(current, "v2l_use", None),
+            getattr(totals, "v2l_export", None),
+            getattr(totals, "v2l_import", None),
+        )
+        return any(value is not None for value in readings)
+
     def smart_circuit_is_on(self, circuit: int) -> bool | None:
         """Live on/off state of a circuit (1-3) from pro_load, or None if unknown."""
         relays = self.smart_circuit_relays

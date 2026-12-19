@@ -2,6 +2,7 @@
 client wrapper that keeps the smart-circuit query from failing whole updates."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from franklinwh import Client, SwitchState
@@ -451,11 +452,60 @@ async def test_merged_circuits_are_one_switch(coordinator, entry):
     assert switches[0].is_on is None
 
 
+def _v2l_stats(use=None, export=None, imported=None) -> SimpleNamespace:
+    """Just enough of a Stats object for smart_circuit_3_present."""
+    return SimpleNamespace(
+        current=SimpleNamespace(v2l_use=use),
+        totals=SimpleNamespace(v2l_export=export, v2l_import=imported),
+    )
+
+
 async def test_switch_names_fall_back_to_circuit_numbers(coordinator, entry):
     coordinator.smart_circuits_installed = True
     coordinator.smart_circuit_config = switch_config(merged=True, Sw1Name="", Sw3Name="")
+    coordinator.data = _v2l_stats(use=0, export=71053, imported=0)
     switches, _ = await _setup_switches(coordinator, entry)
     assert [switch.name for switch in switches] == ["Circuit 1+2", "Circuit 3"]
+
+
+async def test_two_circuit_module_has_no_circuit_3_switch(coordinator, entry):
+    # Unnamed circuit 3 and only placeholder V2L values (mapped to None).
+    coordinator.smart_circuits_installed = True
+    coordinator.smart_circuit_config = switch_config(Sw3Name="")
+    coordinator.data = _v2l_stats()
+    switches, _ = await _setup_switches(coordinator, entry)
+    assert [switch.unique_id for switch in switches] == [
+        f"{GATEWAY_ID}_circuit_1",
+        f"{GATEWAY_ID}_circuit_2",
+    ]
+
+
+async def test_circuit_3_switch_from_v2l_readings_alone(coordinator, entry):
+    coordinator.smart_circuits_installed = True
+    coordinator.smart_circuit_config = switch_config(Sw3Name="")
+    coordinator.data = _v2l_stats(use=85)
+    switches, _ = await _setup_switches(coordinator, entry)
+    assert switches[-1].unique_id == f"{GATEWAY_ID}_circuit_3"
+    assert switches[-1].name == "Circuit 3"
+
+
+async def test_circuit_3_switch_added_when_readings_arrive_later(coordinator, entry):
+    coordinator.smart_circuits_installed = True
+    coordinator.smart_circuit_config = switch_config(Sw3Name="")
+    coordinator.data = _v2l_stats()
+    switches, add_entities = await _setup_switches(coordinator, entry)
+    assert len(switches) == 2
+    listener = coordinator.async_add_listener.call_args.args[0]
+
+    listener()  # still no readings: nothing new
+    assert add_entities.call_count == 1
+
+    coordinator.data = _v2l_stats(export=71053)
+    listener()
+    listener()  # later updates must not add it again
+    assert add_entities.call_count == 2
+    added = add_entities.call_args.args[0]
+    assert [switch.unique_id for switch in added] == [f"{GATEWAY_ID}_circuit_3"]
 
 
 async def test_switch_turns_all_its_circuits(coordinator, entry):

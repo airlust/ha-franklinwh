@@ -17,16 +17,15 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _circuit_layout(coordinator: FranklinWHCoordinator) -> list[tuple[int, ...]]:
-    """Return the circuits each switch entity controls.
+    """Return the circuits each circuit 1/2 switch entity controls.
 
     Merged circuits 1 and 2 form one 240 V circuit and must always be switched
-    together, so they get a single entity. Circuit 3 is always offered: the
-    gateway reports three circuit slots and gives no reliable signal for
-    two-circuit hardware.
+    together, so they get a single entity. Circuit 3 is handled separately; see
+    FranklinWHCoordinator.smart_circuit_3_present.
     """
     if coordinator.smart_circuits_merged:
-        return [(1, 2), (3,)]
-    return [(1,), (2,), (3,)]
+        return [(1, 2)]
+    return [(1,), (2,)]
 
 
 async def async_setup_entry(
@@ -37,29 +36,39 @@ async def async_setup_entry(
     """Set up FranklinWH switch platform."""
     coordinator: FranklinWHCoordinator = hass.data[DOMAIN][entry.entry_id]
 
-    # Added once the coordinator knows a Smart Circuits module is installed and
-    # how it is wired; see the matching logic in sensor.py.
-    added = False
+    # Circuits 1 and 2 are added once the coordinator knows a Smart Circuits
+    # module is installed and how it is wired; see the matching logic in
+    # sensor.py. Circuit 3 (the car/V2L switch) is added only once it is named
+    # or reports V2L readings, so two-circuit modules don't get a switch that
+    # does nothing. That can happen on a later update, e.g. when the first 353
+    # query came back empty, so the listener stays registered until it has been
+    # added (and is a no-op after that).
+    added_main = False
+    added_circuit_3 = False
 
     @callback
     def _add_smart_circuits() -> None:
-        nonlocal added
+        nonlocal added_main, added_circuit_3
         if (
-            added
-            or coordinator.smart_circuits_installed is not True
+            coordinator.smart_circuits_installed is not True
             or coordinator.smart_circuit_config is None
         ):
             return
-        added = True
-        async_add_entities(
-            [
+        new: list[FranklinWHSmartCircuit] = []
+        if not added_main:
+            added_main = True
+            new.extend(
                 FranklinWHSmartCircuit(coordinator, entry, circuits)
                 for circuits in _circuit_layout(coordinator)
-            ]
-        )
+            )
+        if not added_circuit_3 and coordinator.smart_circuit_3_present:
+            added_circuit_3 = True
+            new.append(FranklinWHSmartCircuit(coordinator, entry, (3,)))
+        if new:
+            async_add_entities(new)
 
     _add_smart_circuits()
-    if not added:
+    if not added_circuit_3:
         entry.async_on_unload(coordinator.async_add_listener(_add_smart_circuits))
 
 

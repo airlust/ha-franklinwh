@@ -19,7 +19,7 @@ The integration uses the `franklinwh-python` library (https://github.com/richo/f
   - `binary_sensor.py`: Charging power limited indicator (shows when BMS is limiting charging power)
   - `button.py`: Manual TOU schedule refresh button
   - `select.py`: Operating mode selector (Time of Use, Self Consumption, Backup, Energy Optimizer — the last is read-only)
-  - `switch.py`: Smart circuit on/off switches, named from the app; merged circuits 1+2 are one switch. Only created when a Smart Circuits module is detected
+  - `switch.py`: Smart circuit on/off switches, named from the app; merged circuits 1+2 are one switch, and circuit 3 only gets one when it is named or reports V2L readings. Only created when a Smart Circuits module is detected
 
 - **Config Flow** (`config_flow.py`): User-facing setup requiring email, password, and gateway ID. Validates credentials during setup and prevents duplicate entries using gateway ID as unique identifier.
 
@@ -105,6 +105,7 @@ Testing against a real system is done by:
    - **Failures must not spread.** `get_stats()` gathers the 353 query with the runtime data. `FranklinWHClient._switch_usage()` (a `Client` subclass in `coordinator.py`) turns code 181 into empty readings, maps placeholder values (`65534`) to None, and skips the query when no module is installed. Keep this in the subclass rather than reimplementing `get_stats()`.
    - **State** comes from `runtimeData.pro_load` (1 = on, 0 = off), kept by `FranklinWHClient.get_composite_info()`. **Not** from `SwNMode` in the 311 reply: a gateway with every circuit on reported `Sw1Mode` 0, `Sw2Mode` 1, `Sw3Mode` 0. `set_smart_switch_state()` takes a single `SwitchState` 3-tuple, where None leaves a circuit unchanged.
    - Entities are added once `smart_circuits_installed` is True, via a coordinator listener if detection finishes after platform setup.
+   - **Circuit 3 switch is conditional.** Two-circuit modules still report a circuit 3 slot, so the switch is added only when `coordinator.smart_circuit_3_present` (circuit 3 named in the 311 reply, or any non-None V2L reading). The switch listener stays registered until it is added, since readings may first arrive on a later update.
 
 5. **Generator Sensor**: Only created if `generator_production` exists and is greater than 0 (uses `exists_fn` in sensor description).
 
@@ -148,7 +149,7 @@ Testing against a real system is done by:
 
 ## Dependencies
 
-- `franklinwh>=2026.2.0`: Python library for FranklinWH API access (async client and `SwitchState`; releases before 1.0.0 were synchronous)
+- `franklinwh>=2026.3.0`: Python library for FranklinWH API access (async client and `SwitchState`; releases before 1.0.0 were synchronous)
 - Home Assistant core >= 2024.1 (uses modern config flow and coordinator patterns)
 
 ## Documentation Maintenance

@@ -112,6 +112,9 @@ They separate two inverters that the Solar Power total combines. Each carries th
 One switch per circuit, named after the circuit in the FranklinWH app (falling
 back to "Circuit 1" etc.). When circuits 1 and 2 are merged into a single 240 V
 circuit, they get one switch, since they must always be switched together.
+Circuit 3 (the car/V2L switch) gets a switch only once it is named in the app
+or reports V2L readings, so two-circuit modules don't get a switch that does
+nothing.
 
 ### Smart Circuits Sensors
 
@@ -183,7 +186,7 @@ integration so the entities match the new layout.
 ## Known Limitations
 
 - **Energy Optimizer**: Reported when active, but cannot be selected from Home Assistant — the `franklinwh` library has no way to set it. Use the FranklinWH app.
-- **Smart Circuits**: Circuit 3 is reported by the gateway as the V2L switch, so it has no separately named sensors. A circuit 3 switch is always created, including on two-circuit hardware.
+- **Smart Circuits**: Circuit 3 is reported by the gateway as the V2L switch, so it has no separately named sensors. Its switch is created only when circuit 3 is named in the app or reports V2L readings; an unnamed, idle circuit 3 may therefore have no switch until it first reports a reading.
 - **SOC Parameter**: When changing modes, the state-of-charge parameter is set to 100% by default
 
 ## Credits

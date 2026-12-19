@@ -53,6 +53,7 @@
 │  │  • tou_current_rate - Current electricity rate                    │  │
 │  │  • tou_next_period_start - Next period start time                 │  │
 │  │  • smart_circuits_merged - Circuits 1+2 wired as one (SwMerge)    │  │
+│  │  • smart_circuit_3_present - Circuit 3 named or has V2L readings  │  │
 │  │  • smart_circuit_name(n) (311) / smart_circuit_is_on(n) (pro_load)│  │
 │  └──────────────────┬──────────────────────────────────────────────────┘  │
 │                     │                                                     │
@@ -96,7 +97,9 @@
 │  │  │ • Merged 1+2     │  │   the app       │                        │ │
 │  │  │   combined + legs│  │ • Merged 1+2 →  │                        │ │
 │  │  │ • V2L power,     │  │   one switch    │                        │ │
-│  │  │   export, import │  │                 │                        │ │
+│  │  │   export, import │  │ • Circuit 3 if  │                        │ │
+│  │  │                  │  │   named or V2L  │                        │ │
+│  │  │                  │  │   readings      │                        │ │
 │  │  │ +7 (or +9 merged)│  │ Only if Smart   │                        │ │
 │  │  └──────────────────┘  │ Circuits found  │                        │ │
 │  │                        └─────────────────┘                        │ │
@@ -106,7 +109,7 @@
                                 │ Uses
                                 ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│                    franklinwh Library (v2026.2.0+)                       │
+│                    franklinwh Library (v2026.3.0+)                       │
 │  ┌───────────────────────────────────────────────────────────────────┐  │
 │  │  Client (Async)                                                   │  │
 │  │  • async def get_stats() -> Stats  (runtime data + cmdType 353)  │  │
@@ -400,6 +403,12 @@ off. None of this needs extra API calls per poll:
   circuit on has been seen reporting `Sw1Mode` 0, `Sw2Mode` 1, `Sw3Mode` 0,
   alongside `pro_load` `[1, 1, 1]`. `FranklinWHClient` keeps the runtime data
   from `get_stats()`, which `Stats` does not expose, so this costs no extra call.
+- **Circuit 3 switch only when in use.** Two-circuit modules still report a
+  circuit 3 slot, so the switch platform adds circuit 3 only when
+  `coordinator.smart_circuit_3_present` is true: the app names it (`Sw3Name`)
+  or the 353 reply carries a real V2L reading (placeholders are already None).
+  It keeps its coordinator listener until then, so circuit 3 still appears if
+  readings first arrive on a later update.
 - **Wiring changes.** Which entities exist depends on the merge flag at setup.
   Reload the integration after the circuits are rewired.
 
@@ -514,7 +523,7 @@ custom_components/franklinwh/
 │   └── async_setup_entry() - Creates coordinator, sets up platforms
 │
 ├── manifest.json            # Integration metadata
-│   └── Requires: franklinwh>=2026.2.0
+│   └── Requires: franklinwh>=2026.3.0
 │
 ├── config_flow.py           # Configuration UI (not shown in detail)
 │   └── Retries server errors; reports them as service_unavailable,
